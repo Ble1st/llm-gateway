@@ -29,6 +29,7 @@ fn mock() -> std::sync::MutexGuard<'static, MockCfg> {
 
 const SECRET_VALUE: &str = "geheim-testwert-4711";
 const KOEDER_TEST_TOKEN: &str = "koeder-test-token-abcdef123456";
+const SCHARF_TOKEN: &str = "scharf-koeder-token-987654321";
 
 fn b64(s: &str) -> String {
     // Base64 (Standard), ohne externe Abhaengigkeit nur im Test: Mini-Kodierer
@@ -193,7 +194,8 @@ fn setup(up_port: u16) -> Env {
     std::fs::write(tmp.join("secrets/mistral-api-key"), "sk-mock-key-000000000000000").unwrap();
     std::fs::write(tmp.join("secrets/dlp-secrets"), format!("{SECRET_VALUE}\n")).unwrap();
     std::fs::write(tmp.join("secrets/privatius-koeder"),
-        json!({"version": 1, "tokens": [], "test_token": KOEDER_TEST_TOKEN}).to_string()).unwrap();
+        json!({"version": 1, "tokens": [SCHARF_TOKEN], "test_token": KOEDER_TEST_TOKEN}).to_string()).unwrap();
+    std::fs::create_dir_all(tmp.join("koeder-spool")).unwrap();
 
     let tokens = [
         ("hermes", "tok-hermes-1234", 1, serde_json::Value::Null),
@@ -228,6 +230,7 @@ fn setup(up_port: u16) -> Env {
         "notify_socket": tmp.join("notify.sock").to_str().unwrap(),
         "notify_window_s": 0,
         "killswitch_path": tmp.join("llmproxy.disabled").to_str().unwrap(),
+        "koeder_spool": tmp.join("koeder-spool").to_str().unwrap(),
         "cache": {"enabled": true, "ttl_s": 300, "max_entries": 32},
         "timezone": "Europe/Berlin",
         "models": {"mistral-small-latest": {"input_eur_per_1m": 0.1, "output_eur_per_1m": 0.3}},
@@ -400,6 +403,20 @@ fn schutzebenen() {
     res.check("Session", "Waechter nach 3 Signalen (429 session_guard)",
               st == 429 && b.get("error").and_then(|e| e.get("type")) == Some(&json!("session_guard")), &b.to_string()[..60.min(b.to_string().len())]);
 
+    // Scharfer Koeder (zuletzt, sperrt den Dienst): 403 + NOTAUS-Anforderung im Spool + Sperre
+    let (st, _) = chat(p, Some("tok-koeder-1234"), &langer_text(&format!("Anhang: {SCHARF_TOKEN}"), "k3"));
+    let spool = std::fs::read_dir(env.tmp.join("koeder-spool"))
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let spool_ok = spool.iter().any(|f| f.starts_with("llmproxy."));
+    if spool_ok {
+        let file = std::fs::read_to_string(env.tmp.join("koeder-spool").join(spool.iter().find(|f| f.starts_with("llmproxy.")).unwrap())).unwrap_or_default();
+        let _ = file;
+    }
+    let (st2, b2) = chat(p, Some("tok-koeder-1234"), &langer_text("ganz normale Frage danach", "k4"));
+    res.check("Koeder", "scharfer Treffer -> 403 + NOTAUS-Anforderung + Dienst gesperrt",
+              st == 403 && spool_ok && st2 == 503, &format!("{st}/{st2} spool={spool:?}"));
+
     assert_eq!(res.bad.len(), 0, "fehlgeschlagen: {:?}", res.bad);
-    println!("\n{}/19 Ebenen-Checks ok (Rust, komplett ohne Python)", res.ok);
+    println!("\n{}/20 Ebenen-Checks ok (Rust, komplett ohne Python)", res.ok);
 }

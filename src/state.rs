@@ -233,6 +233,10 @@ pub fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+pub fn now_ms() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+}
+
 pub fn now_ts() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

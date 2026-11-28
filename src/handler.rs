@@ -246,7 +246,15 @@ pub async fn chat(st: St, client: String, body: Value) -> Response {
     match st.koeder.pruefe(&koeder_text) {
         Some(true) => {
             st.koeder.locked.store(true, Ordering::SeqCst);
-            st.notifier.send("Köder-Zugangsdaten erkannt — Dienst gesperrt, NOTAUS prüfen", "koeder", "alarm");
+            // NOTAUS anfordern (privatius-koeder.path -> privatius-notaus --koeder):
+            // Datei <dienst>.<ms> im Spool, Inhalt nur das Ort-Stichwort, nie der Koederwert.
+            let spool = get(&st.cfg, &["koeder_spool"]).as_str().unwrap_or("").to_string();
+            if !spool.is_empty() {
+                let name = format!("llmproxy.{}", crate::state::now_ms());
+                let path = std::path::Path::new(&spool).join(&name);
+                let _ = std::fs::write(&path, "koeder body\n");
+            }
+            st.notifier.send("Köder-Zugangsdaten erkannt — Dienst gesperrt, NOTAUS angefordert", "koeder", "alarm");
             return block_kind(&st, "koeder", "Anfrage abgelehnt", 403);
         }
         Some(false) => {

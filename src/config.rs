@@ -17,6 +17,7 @@ const DEFAULTS_JSON: &str = r####"{        "listen": {"host": "127.0.0.1", "port
         "notify_socket": "/run/signal-broker/notify.sock",
         "notify_window_s": 3600,
         "killswitch_path": "/etc/privatius/llmproxy.disabled",
+        "koeder_spool": "/run/privatius-koeder",
         "rules_file": null,
         "cache": {"enabled": false, "ttl_s": 3600, "max_entries": 128},
         "prompt_cache_key": true,

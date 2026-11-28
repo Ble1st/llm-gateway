@@ -102,7 +102,8 @@ allen Pruefziffern (Luhn, IBAN, ISO-7064 MOD 11,10, KVNR, RVNR, ICAO 9303),
 Befehls- und URL-Waechter, Moderations-Client (Fenster, Schwellen, jailbreaking),
 Budget-Ledger (SQLite WAL + busy_timeout), Rate-/Loop-/Session-Waechter,
 Antwort-Cache, Budget-Reserve nach priority, Koeder (Varianten + Sperre),
-Killswitch, Notifier (Unix-Socket zum signal-broker), Buffered-SSE.
+Killswitch, NOTAUS-Anforderung bei scharfem Koeder (koeder_spool -> privatius-notaus),
+Notifier (Unix-Socket zum signal-broker), Buffered-SSE.
 
 Bewusst NICHT portiert (Python-Fassung bleibt referenz- und betriebsbereit):
 Spotlight/Fremdtext-Markierung, Moderation von Tool-Inhalten, Zweitmeinung
