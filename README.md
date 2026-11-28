@@ -18,15 +18,19 @@ Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
 (`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).
 Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/04-credentials.md`.
 
-## Rootless-Container
+## Rootless-Container (Compose)
 
 - `Containerfile` — Image `localhost/llmproxy:2.5` (python:3.12-slim, nur stdlib)
-- `deploy/llmproxy.container` — Quadlet (rootless): PublishPort nur 127.0.0.1:8090,
-  Secrets über `LLMPROXY_SECRETS_DIR` als Volume statt `LoadCredentialEncrypted`,
-  State als Volume, Killswitch/NOTAUS als Host-Verzeichnisbindung
-- Egress ohne Proxy/Squid: Host-nft-Allowlist pro uid des podman-Users
+- `deploy/compose.yaml` — Port nur 127.0.0.1:8090, State/Config als Volumes,
+  Killswitch/NOTAUS als Host-Bindung, `read_only`, `cap_drop: ALL`
+- Secrets liegen als `deploy/.env` neben der Compose-Datei (nie im Repo, siehe
+  `.gitignore` und `deploy/.env.example`). Der Entrypoint `deploy/secrets-from-env.sh`
+  schreibt sie beim Start ins tmpfs `/run/secrets` — llmproxy liest sie dort per
+  `LLMPROXY_SECRETS_DIR` (kein `LoadCredentialEncrypted` mehr)
+- Egress ohne Proxy/Squid: Host-nft-Allowlist pro uid des Compose-Users
   (nur Mistral-EU-Endpunkte), wie bisher in `privatius-hermes/docs/05-firewall.md`
 - Alarme laufen weiter über den Unix-Socket des notification-gateways
-  (`/run/signal-broker/notify.sock`, geteiltes Socket-Verzeichnis; beide Container
-  brauchen identische uid/gid- und Subuid-Mapping, damit SO_PEERCRED funktioniert)
+  (`/run/sockets/notify.sock`, geteiltes Socket-Verzeichnis `deploy/run/sockets`;
+  beide Container laufen als interner uid 1000 mit identischem Rootless-Mapping,
+  damit SO_PEERCRED funktioniert)
 

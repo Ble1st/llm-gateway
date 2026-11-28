@@ -1,0 +1,32 @@
+services:
+  llmproxy:
+    build: ..
+    image: localhost/llmproxy:2.5
+    container_name: llmproxy
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Secrets aus .env (siehe deploy/.env.example): der Entrypoint schreibt sie
+    # vor dem Start in /run/secrets — llmproxy liest sie dort per LLMPROXY_SECRETS_DIR.
+    env_file: .env
+    entrypoint: ["/opt/privatius/llmproxy/secrets-from-env.sh"]
+    environment:
+      LLMPROXY_SECRETS_DIR: /run/secrets
+      LLMPROXY_CONFIG: /etc/privatius/llmproxy.json
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      # Config (Zielpfade im llmproxy.json: notify_socket=/run/signal-broker/notify.sock,
+      # killswitch_path=/etc/privatius/llmproxy.disabled)
+      - ./llmproxy.json:/etc/privatius/llmproxy.json:ro
+      # Persistenter Zustand: usage.db + audit.jsonl
+      - ./state/llmproxy:/var/lib/llmproxy
+      # Killswitch (read-only) und NOTAUS-Anforderung (schreibbar)
+      - ./llmproxy.disabled:/etc/privatius/llmproxy.disabled:ro
+      - ./run/privatius-notaus:/run/privatius-notaus
+      # Alarmkanal: Socket-Verzeichnis gemeinsam mit dem notification-gateway
+      - ./run/sockets:/run/signal-broker
+    tmpfs:
+      - /run/secrets:uid=1000,gid=1000,mode=0700

@@ -9,6 +9,8 @@ RUN groupadd -g 1000 llmproxy && useradd -u 1000 -g 1000 -m -s /usr/sbin/nologin
     && chown -R llmproxy:llmproxy /var/lib/llmproxy
 
 COPY opt/privatius/llmproxy/llmproxy.py /opt/privatius/llmproxy/llmproxy.py
+COPY deploy/secrets-from-env.sh /opt/privatius/llmproxy/secrets-from-env.sh
+RUN chmod 0755 /opt/privatius/llmproxy/secrets-from-env.sh
 USER 1000:1000
 WORKDIR /opt/privatius/llmproxy
 EXPOSE 8090
