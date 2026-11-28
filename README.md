@@ -17,3 +17,16 @@ Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy da
 Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
 (`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).
 Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/04-credentials.md`.
+
+## Rootless-Container
+
+- `Containerfile` — Image `localhost/llmproxy:2.5` (python:3.12-slim, nur stdlib)
+- `deploy/llmproxy.container` — Quadlet (rootless): PublishPort nur 127.0.0.1:8090,
+  Secrets über `LLMPROXY_SECRETS_DIR` als Volume statt `LoadCredentialEncrypted`,
+  State als Volume, Killswitch/NOTAUS als Host-Verzeichnisbindung
+- Egress ohne Proxy/Squid: Host-nft-Allowlist pro uid des podman-Users
+  (nur Mistral-EU-Endpunkte), wie bisher in `privatius-hermes/docs/05-firewall.md`
+- Alarme laufen weiter über den Unix-Socket des notification-gateways
+  (`/run/signal-broker/notify.sock`, geteiltes Socket-Verzeichnis; beide Container
+  brauchen identische uid/gid- und Subuid-Mapping, damit SO_PEERCRED funktioniert)
+
