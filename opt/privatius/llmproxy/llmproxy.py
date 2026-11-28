@@ -2976,7 +2976,15 @@ class Handler(BaseHTTPRequestHandler):
         except GuardBlock as g:
             gw.audit("blocked", req_id=self.req_id, client=client, kind=g.kind, kinds=g.kinds, status=g.status,
                      ms=int((time.monotonic() - self.t0) * 1000))
-            gw.note_guard_signal(client, g.kinds or [g.kind])   # 2.6.0: Session-Waechter
+            # 2.6.0: Session-Waechter — reine Client-Fehler (falsches Modell/ungueltige Anfrage) sind
+            # keine Angriffssignale und zaehlen nicht.
+            if g.kind not in ("invalid_request", "model_not_allowed"):
+                try:
+                    gw.note_guard_signal(client, g.kinds or [g.kind])
+                except GuardBlock as sg:
+                    # action "block": hier erzeugt der Waechter die Antwort, nicht der urspruengliche Block
+                    gw.metrics.inc("blocked_total", kind=sg.kind, client=client)
+                    return self._send(sg.status, _err(str(g), sg.kind, sg.kinds))
             gw.metrics.inc("blocked_total", kind=g.kind, client=client)
             if g.status in (403,) or g.kind in ("loop_detected",):
                 lvl = "alarm" if g.kind in ("canary_echo", "canary_leak", "output_guard") else "warn"

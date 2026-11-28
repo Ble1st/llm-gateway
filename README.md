@@ -46,6 +46,21 @@ Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/
 - **Alerting**: `deploy/prometheus-alerts.yml` — Koeder, Killswitch, Budget,
   Moderations-Ausfall, Session-Waechter, Block-Haeufung.
 
+## Integrationstest gegen simulierten Upstream
+
+`tests/integration.py` (nur stdlib) startet einen Mock-Upstream in
+OpenAI-API-Form (`/v1/chat/completions` mit und ohne `stream`, `/v1/moderations`,
+`/v1/models`) und den llmproxy als echten Prozess mit eigener Config und eigenen
+Secrets — dann 18 End-to-End-Pruefungen ueber HTTP:
+
+    python3 tests/integration.py    # Exit 0 = ok
+
+Geprueft: Auth (401/200), Modell-Allowlist, Routing (`model_map`),
+Injection-Soft-Block, DLP-Schwaerzung in der Antwort, Antwort-Cache (kein
+zweiter Upstream-Call, `/metrics`), Client-Budget, Budget-Reserve je priority,
+Moderations-Block, Köder-Testtoken (403 ohne Sperre), Session-Wächter,
+Killswitch an/aus, SSE-Streaming.
+
 ## Rootless-Container (Compose)
 
 - `Containerfile` — Image `localhost/llmproxy:2.5` (python:3.12-slim, nur stdlib)
