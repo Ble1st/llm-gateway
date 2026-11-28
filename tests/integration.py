@@ -20,6 +20,7 @@ import hashlib
 import http.client
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -192,8 +193,8 @@ def main():
 
         env = dict(os.environ, LLMPROXY_CONFIG=cfg_path, LLMPROXY_SECRETS_DIR=sec)
         errf = open(os.path.join(tmp, "stderr.log"), "wb")
-        proc = subprocess.Popen([sys.executable, "-I", "-B", LP], env=env, stdout=subprocess.DEVNULL,
-                                stderr=errf)
+        cmd = shlex.split(os.environ.get("LLMPROXY_CMD") or f"{sys.executable} -I -B {LP}")
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=errf)
         cli = Client(gw_port)
         try:
             for _ in range(50):

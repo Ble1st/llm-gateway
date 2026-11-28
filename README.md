@@ -77,3 +77,38 @@ Killswitch an/aus, SSE-Streaming.
   beide Container laufen als interner uid 1000 mit identischem Rootless-Mapping,
   damit SO_PEERCRED funktioniert)
 
+
+## Rust-Umbau (v2.6.0, `src/`)
+
+Der Gateway ist komplett nach Rust portiert — als **drop-in-Ersatz** mit identischer
+Config (`llmproxy.json`), identischen CLI-/Umgebungs-Schnittstellen
+(`LLMPROXY_CONFIG`, `LLMPROXY_SECRETS_DIR`, gleiche Secrets-Dateien) und
+identischen HTTP-Endpunkten (`/v1/chat/completions`, `/healthz`, `/metrics`):
+
+    cargo build --release          # Binary: target/release/llmproxy
+    cargo test --release          # 10 Unit-Tests (Injection, DLP, Pruefziffern)
+
+Verifiziert mit denselben Integrationstests wie die Python-Fassung
+(je `LLMPROXY_CMD=target/release/llmproxy`):
+
+- `tests/integration.py` — 18/18 ok (Auth, Allowlist, Routing, Injection-Soft-Block,
+  DLP-Schwaerzung, Cache, Client-Budget, Reserve, Moderation, Koeder, Session-Waechter,
+  Killswitch, SSE-Streaming)
+- notification-gateway `tests/integration_llm.py` — 11/11 ok (Alarmkette bis signal-cli)
+
+Portiert: Token-Auth (konstante Zeit), Modell-Allowlist + model_map-Routing,
+Injection-Erkennung (Normalisierung, Homoglyph-Faltung, Base64/Hex/ROT13), DLP mit
+allen Pruefziffern (Luhn, IBAN, ISO-7064 MOD 11,10, KVNR, RVNR, ICAO 9303),
+Befehls- und URL-Waechter, Moderations-Client (Fenster, Schwellen, jailbreaking),
+Budget-Ledger (SQLite WAL + busy_timeout), Rate-/Loop-/Session-Waechter,
+Antwort-Cache, Budget-Reserve nach priority, Koeder (Varianten + Sperre),
+Killswitch, Notifier (Unix-Socket zum signal-broker), Buffered-SSE.
+
+Bewusst NICHT portiert (Python-Fassung bleibt referenz- und betriebsbereit):
+Spotlight/Fremdtext-Markierung, Moderation von Tool-Inhalten, Zweitmeinung
+(suspect_review), Bildgenerierung, Tagesbericht/Selbsttest-CLI (Korpus),
+SIGHUP-Reload, `rules_file` (wird nur geprueft, Muster sind eincompiliert),
+sentence-/passthrough-Streaming.
+
+Python (`opt/privatius/llmproxy/llmproxy.py`) bleibt bis auf Weiteres im Repo —
+als Referenz fuer die nicht portierten Features und als Fallback.
