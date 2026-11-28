@@ -3,3 +3,5 @@ deploy/.env
 deploy/*.json
 deploy/state/
 deploy/run/
+__pycache__/
+*.pyc

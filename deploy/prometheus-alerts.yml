@@ -1,0 +1,39 @@
+# Prometheus-Alerting-Regeln fuer llmproxy /metrics (2.6.0)
+# Einbinden in prometheus.yml -> rule_files. Alle Metriken existiert der llmproxy
+# bereits (requests_total, blocked_total, cost_eur_total, koeder_treffer_total,
+# cache_hits_total, session_guard_signals_total, moderation_errors_total).
+groups:
+  - name: llmproxy
+    rules:
+      - alert: LlmProxyKoederTreffer
+        expr: increase(llmproxy_koeder_treffer_total[1h]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Koeder-Zugangsdaten im llmproxy gesehen — NOTAUS pruefen"
+      - alert: LlmProxyKillswitchAktiv
+        expr: llmproxy_disabled == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "llmproxy per Notaus/Killswitch gesperrt"
+      - alert: LlmProxyBudgetFastAufgebraucht
+        expr: sum(increase(llmproxy_cost_eur_total[24h])) by () > 0.8 * 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Taegliches Budget zu 80% verbraucht (Reserve-Politik greift)"
+      - alert: LlmProxyModerationNichtVerfuegbar
+        expr: increase(llmproxy_moderation_errors_total[15m]) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "Moderations-Endpunkt fehlerhaft — Anfragen laufen ggf. ungeprueft"
+      - alert: LlmProxySessionWaechter
+        expr: increase(llmproxy_session_guard_signals_total[1h]) > 12
+        labels: {severity: warning}
+        annotations:
+          summary: "Haeufung von Sicherheits-Signalen eines Clients (Session-Waechter)"
+      - alert: LlmProxyVieleBloecke
+        expr: sum by (client) (increase(llmproxy_blocked_total[10m])) > 10
+        labels: {severity: warning}
+        annotations:
+          summary: "Client loest auffaellig viele Guardrail-Bloecke aus"

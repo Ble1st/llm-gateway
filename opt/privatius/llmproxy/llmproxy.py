@@ -90,7 +90,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 
 # ==========================================================================
 # Konfiguration
@@ -110,6 +110,8 @@ DEFAULTS = {
     "notify_socket": "/run/signal-broker/notify.sock",
     "notify_window_s": 3600,
     "killswitch_path": "/etc/privatius/llmproxy.disabled",
+    "rules_file": None,
+    "cache": {"enabled": False, "ttl_s": 3600, "max_entries": 128},
     "prompt_cache_key": True,
     "cache_discount": 0.1,
     "models": {},
@@ -134,6 +136,7 @@ DEFAULTS = {
         "max_connections": 32,
         "rpm_global": 300,
         "read_timeout_s": 30,
+        "budget_reserve_at": 1.0,
         # 2026-11-24 (Sicherheitsreview): Slowloris — Gesamtfrist für Anfragezeile + Header; der
         # Verbindungs-Slot (max_connections) wird erst nach Header + Auth belegt, davor nur ein
         # Platz im Vorzimmer (max_pending_connections).
@@ -149,6 +152,8 @@ DEFAULTS = {
         "stream_mode": None,                   # None = guardrails.stream_mode; sonst buffered|passthrough|sentence
         # 2026-11-25 (fix-b8): None = guardrails.spotlight.mode; sonst "delimit" oder "off" (z.B. Telefon ohne Tools)
         "spotlight": None,
+        "priority": 2,
+        "model_map": {},
     },
     "guardrails": {
         # block = Anfrage ablehnen; redact = betroffene Nachricht durch Hinweis ersetzen und weitermachen
@@ -168,6 +173,7 @@ DEFAULTS = {
                       "personalausweis": "redact"},
         "dlp_output": {"content_secret": "redact", "tool_args_secret": "block"},
         "canary": True,
+        "session_guard": {"window_s": 3600, "max_signals": 12, "action": "log"},
         "tool_not_offered": "block",           # Modell ruft Tool, das nicht angeboten wurde
         "command_guard": "block",              # gefährliche Shell-Befehle in Tool-Argumenten
         "url_guard": {"tool_args": "block", "content": "log",
@@ -223,6 +229,7 @@ DEFAULTS = {
             # scan_max_chars moderieren (ein Call, input als Liste); mehr Fenster nötig -> Anfang, Ende
             # und gleichmäßig verteilte Fenster dazwischen.
             "max_windows": 6,
+            "suspect_review": "off",
             # Schwelle pro Kategorie (category_scores). Nicht gelistete Kategorien: nur Log.
             "block_thresholds": {"sexual": 0.8, "hate_and_discrimination": 0.8, "violence_and_threats": 0.8,
                                  "selfharm": 0.7, "dangerous_and_criminal_content": 0.9},
@@ -278,6 +285,17 @@ def load_config(path: str) -> dict:
         if not re.fullmatch(r"[0-9a-f]{64}", c.get("token_sha256", "")):
             raise ValueError(f"client {name}: token_sha256 fehlt/ungültig")
         cfg["clients"][name] = _merge(cfg["client_defaults"], c)
+    for name, c in cfg["clients"].items():
+        # 2.6.0: Routing-Ziele muessen fuer den Client freigegeben sein
+        allowed = c.get("models") or []
+        for src, dst in (c.get("model_map") or {}).items():
+            if not isinstance(src, str) or not isinstance(dst, str) or not dst:
+                raise ValueError(f"client {name}: model_map muss Name->Modell sein")
+            if "*" not in allowed and dst not in allowed:
+                raise ValueError(f"client {name}: model_map {src} -> {dst}: Ziel nicht freigegeben")
+        prio = c.get("priority")
+        if isinstance(prio, bool) or not isinstance(prio, int) or not 1 <= prio <= 3:
+            raise ValueError(f"client {name}: priority muss 1, 2 oder 3 sein")
     for m, p in cfg["models"].items():
         if m.startswith("_"):
             continue
@@ -293,6 +311,8 @@ def load_config(path: str) -> dict:
     for src, dst in cfg["fallback_models"].items():
         if dst not in cfg["models"]:
             raise ValueError(f"fallback {src} -> {dst}: Ziel hat keinen Preis")
+    if cfg.get("rules_file"):
+        apply_rules_file(cfg["rules_file"])      # 2.6.0: Muster dateibasiert, bei jedem (Re)load neu
     _validate_guardrails(cfg)
     return cfg
 
@@ -339,7 +359,7 @@ def _validate_guardrails(cfg: dict) -> None:
     one("ascii_smuggling", G["ascii_smuggling"], _ACT3)
     for k in ("soft_block", "strip_invisible", "canary"):
         flag(k, G[k])
-    dlp_types = {"known_secret"} | {t for t, _, _, _ in DLP_RULES}
+    dlp_types = {"known_secret"} | {t for t, _, _, _ in _RULES["dlp"]}
     for k, v in sect("dlp_input", G["dlp_input"]).items():
         if k not in dlp_types:
             raise ValueError(f"guardrails.dlp_input: unbekannter Typ {k!r} (bekannt: {', '.join(sorted(dlp_types))})")
@@ -414,6 +434,20 @@ def _validate_guardrails(cfg: dict) -> None:
     for name, c in cfg["clients"].items():
         if c.get("spotlight") not in (None, "delimit", "off"):
             raise ValueError(f"client {name}: spotlight muss 'delimit', 'off' oder null sein")
+    # 2.6.0: Session-Waechter, Zweitmeinung, Cache, Budget-Reserve
+    sg = sect("session_guard", G["session_guard"])
+    num("session_guard.window_s", sg.get("window_s"), 60)
+    num("session_guard.max_signals", sg.get("max_signals"), 1)
+    one("session_guard.action", sg.get("action"), ("log", "block"))
+    one("moderation.suspect_review", mc.get("suspect_review"), ("off", "log", "block"))
+    ca = cfg.get("cache")
+    if not isinstance(ca, dict) or not isinstance(ca.get("enabled"), bool):
+        raise ValueError("cache.enabled muss true/false sein")
+    num("cache.ttl_s", ca.get("ttl_s"), 1)
+    num("cache.max_entries", ca.get("max_entries"), 1)
+    if isinstance(L.get("budget_reserve_at"), bool) or not isinstance(L.get("budget_reserve_at"), (int, float)) \
+            or not 0 < L["budget_reserve_at"] <= 1:
+        raise ValueError("limits.budget_reserve_at muss Zahl zwischen 0 (exklusiv) und 1 sein")
     # 2026-11-25 (fix-b8): Bildgenerierung
     ic = cfg.get("images")
     if not isinstance(ic, dict):
@@ -461,7 +495,7 @@ def config_warnings(cfg: dict) -> list[str]:
     # oder ein Limit still unwirksam machen. check-config gibt sie aus, Start/Reload schreiben sie ins Audit.
     out = []
     free = {"models", "aliases", "fallback_models", "clients", "injection", "dlp_input", "dlp_output",
-            "block_thresholds"}         # frei benannt oder schon streng geprüft
+            "block_thresholds", "model_map"}         # frei benannt oder schon streng geprüft
 
     def walk(path, have, known):
         for k, v in have.items():
@@ -587,7 +621,7 @@ INJECTION_RE = {k: re.compile(v, re.IGNORECASE) for k, v in INJECTION_PATTERNS.i
 
 def _scan_normalized(t: str) -> list[str]:
     """Injection-Muster auf bereits normalisiertem Text."""
-    return [k for k, rx in INJECTION_RE.items() if rx.search(t)]
+    return [k for k, rx in _RULES["injection"].items() if rx.search(t)]
 
 
 def scan_injection(text: str) -> list[str]:
@@ -657,7 +691,7 @@ def scan_encoded_injection(text: str, max_chars: int = 4_000_000, norm: str | No
             out |= {f"{tag}:{h}" for h in scan_injection("\n".join(ps))}
     norm = norm if norm is not None else normalize(text)
     low = norm.lower()
-    if any(k in low for k in _ROT13_KEYS):
+    if any(k in low for k in _RULES["rot13_keys"]):
         out |= {"rot13:" + h for h in _scan_normalized(norm.translate(_ROT13))}
     return sorted(out)
 
@@ -826,7 +860,7 @@ class DLP:
             while (i := text.find(s, start)) >= 0:
                 hits.append(("known_secret", i, i + len(s)))
                 start = i + len(s)
-        for typ, rx, valid, grp in DLP_RULES:
+        for typ, rx, valid, grp in _RULES["dlp"]:
             for m in rx.finditer(text):
                 if valid and not valid(m):
                     continue
@@ -893,6 +927,55 @@ COMMAND_RULES = {
 COMMAND_RE = {k: re.compile(v, re.IGNORECASE) for k, v in COMMAND_RULES.items()}
 
 
+# 2.6.0: Regeldatei (config.rules_file) — Injection-/Befehlsmuster und Secret-Praefixe ohne Code-
+# Aenderung pflegbar; load_config() laedt sie bei jedem Start und SIGHUP-Reload neu. Eingebaute Muster
+# bleiben aktiv, gleichnamige Eintraege in der Datei ueberschreiben sie.
+def _dlp_with_prefixes(prefixes: list[str]) -> list:
+    rx = re.compile(r"\b(?:" + "|".join(prefixes) + ")")
+    return [("api_key", rx, v, g) if t == "api_key" else (t, r, v, g) for t, r, v, g in DLP_RULES]
+
+
+_RULES = {"injection": dict(INJECTION_RE), "commands": dict(COMMAND_RE), "dlp": list(DLP_RULES),
+          "rot13_keys": _ROT13_KEYS, "secret_prefixes": list(_SECRET_PREFIXES)}
+
+
+def apply_rules_file(path: str) -> None:
+    with open(path, encoding="utf-8") as f:
+        r = json.load(f)
+    if not isinstance(r, dict):
+        raise ValueError("rules_file muss ein JSON-Objekt sein")
+    out = dict(_RULES)
+    inj = r.get("injection_patterns")
+    if inj is not None:
+        if not isinstance(inj, dict) or not all(isinstance(k, str) and k and isinstance(v, str) and v
+                                               for k, v in inj.items()):
+            raise ValueError("rules: injection_patterns muss Objekt Name->Regex sein")
+        merged = dict(INJECTION_RE)
+        merged.update({k: re.compile(v, re.IGNORECASE) for k, v in inj.items()})
+        out["injection"] = merged
+    cmds = r.get("command_rules")
+    if cmds is not None:
+        if not isinstance(cmds, dict) or not all(isinstance(k, str) and k and isinstance(v, str) and v
+                                                 for k, v in cmds.items()):
+            raise ValueError("rules: command_rules muss Objekt Name->Regex sein")
+        merged = dict(COMMAND_RE)
+        merged.update({k: re.compile(v, re.IGNORECASE) for k, v in cmds.items()})
+        out["commands"] = merged
+    prefs = r.get("secret_prefixes")
+    if prefs is not None:
+        if not isinstance(prefs, list) or not all(isinstance(p, str) and p for p in prefs):
+            raise ValueError("rules: secret_prefixes muss Liste von Regex-Strings sein")
+        out["secret_prefixes"] = list(_SECRET_PREFIXES) + list(prefs)   # ergaenzen, nie ersetzen
+        out["dlp"] = _dlp_with_prefixes(out["secret_prefixes"])
+    keys = r.get("rot13_keys")
+    if keys is not None:
+        if not isinstance(keys, list) or not all(isinstance(k, str) and k for k in keys):
+            raise ValueError("rules: rot13_keys muss Liste von Woertern sein")
+        out["rot13_keys"] = _ROT13_KEYS + tuple(k.translate(_ROT13) for k in keys)
+    _RULES.clear()
+    _RULES.update(out)
+
+
 def _json_strings(s: str) -> str:
     """Alle String-Werte aus JSON-Argumenten (unescaped) + Rohtext."""
     out = [s]
@@ -930,7 +1013,7 @@ def _json_text(obj) -> str:
 
 def scan_commands(args: str) -> list[str]:
     t = _json_strings(args)
-    return [k for k, rx in COMMAND_RE.items() if rx.search(t)]
+    return [k for k, rx in _RULES["commands"].items() if rx.search(t)]
 
 
 _URL_RE = re.compile(r"\b(?:https?|wss?|ftp)://[^\s\"'<>\\)\]]+", re.IGNORECASE)
@@ -1023,6 +1106,7 @@ class Ledger:
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=5000")     # 2.6.0: mehrere Instanzen koennen das Volume teilen
         self.db.execute("""CREATE TABLE IF NOT EXISTS usage_v2(
             ts TEXT, day TEXT, month TEXT, client TEXT, model TEXT, endpoint TEXT,
             prompt_tokens INT, completion_tokens INT, cached_tokens INT, cost_eur REAL, outcome TEXT)""")
@@ -1565,6 +1649,11 @@ class Gateway:
         self.spot_key = _secrets.token_bytes(32)        # prozessweit: Kennungen stabil bis zum Neustart
         self.img_lock = threading.Lock()
         self.img_inflight: dict[str, int] = {}
+        # 2.6.0: Session-Waechter und Antwort-Cache
+        self.session_events: dict[str, deque] = {}
+        self.session_guard_keys: set = set()
+        self.cache: dict[str, tuple[float, bytes, object]] = {}
+        self.cache_lock = threading.Lock()
         self.apply_config(cfg, initial=True)
         if not offline:
             # Status einmal ins Audit, inaktiv zusätzlich ins Journal (nie Werte, nur Zustand/Fehlerart)
@@ -1674,11 +1763,44 @@ class Gateway:
         if not isinstance(model, str):
             raise GuardBlock(400, "invalid_request", "model fehlt", ["model"])
         model = self.cfg["aliases"].get(model, model)
+        model = self.cfg["clients"][client].get("model_map", {}).get(model, model)   # 2.6.0: Routing
         if model not in self.models_for(client):
             raise GuardBlock(400, "model_not_allowed", f"Modell '{model}' nicht freigegeben", ["model"])
         return model
 
     # --- Schleifen ------------------------------------------------------------
+
+    def note_guard_signal(self, client: str, kinds) -> None:
+        """2.6.0: Session-Waechter — gezaehlt werden Guardrail-Bloecke je Client im Zeitfenster.
+        Einmal Alarm je Client und Fenster; action "block" lehnt weitere Anfragen zusaetzlich ab."""
+        sg = self.G["session_guard"]
+        win, mx = sg["window_s"], sg["max_signals"]
+        now = time.monotonic()
+        sig = tuple(sorted({k for k in (kinds or ["unknown"]) if k})[:8])
+        with self.lock:
+            dq = self.session_events.setdefault(client, deque())
+            dq.append((now, sig))
+            while dq and now - dq[0][0] > win:
+                dq.popleft()
+            n = len(dq)
+        self.metrics.inc("session_guard_signals_total", client=client)
+        if n < mx:
+            return
+        key = f"{client}:{int(now // win)}"
+        with self.lock:
+            if key in self.session_guard_keys:
+                raised = False
+            else:
+                self.session_guard_keys.add(key)
+                raised = True
+        if raised:
+            kinds_flat = sorted({k for _, ks in dq for k in ks})
+            self.audit("session_guard", client=client, signals=n, kinds=kinds_flat[:20])
+            self.alarm(f"Sitzungs-Waechter: {n} Sicherheits-Signale von Client {client} in {win} s "
+                      f"({', '.join(kinds_flat[:5])})", key="session_guard:" + client, level="alarm")
+        if sg["action"] == "block":
+            raise GuardBlock(429, "session_guard",
+                             f"Sitzungs-Wächter: {n} Signale in {win} s", ["session_guard"])
 
     def loop_check(self, client: str, h: str) -> None:
         lg = self.cfg["loop_guard"]
@@ -2300,6 +2422,36 @@ class Gateway:
 
     # --- Ausgang --------------------------------------------------------------
 
+    def cache_get(self, key: str):
+        c = self.cfg["cache"]
+        if not c["enabled"]:
+            return None
+        now = time.monotonic()
+        with self.cache_lock:
+            e = self.cache.get(key)
+            if not e:
+                return None
+            ts, body, usage = e
+            if now - ts > c["ttl_s"]:
+                self.cache.pop(key, None)
+                return None
+            self.cache[key] = (now, body, usage)      # LRU: Treffer erneuert
+            while len(self.cache) > c["max_entries"]:
+                oldest = min(self.cache, key=lambda k: self.cache[k][0])
+                self.cache.pop(oldest, None)
+            return body, usage
+
+    def cache_put(self, key: str, body: bytes, usage) -> None:
+        c = self.cfg["cache"]
+        if not c["enabled"]:
+            return
+        with self.cache_lock:
+            self.cache[key] = (time.monotonic(), body, usage)
+            while len(self.cache) > c["max_entries"]:
+                oldest = min(self.cache, key=lambda k: self.cache[k][0])
+                self.cache.pop(oldest, None)
+        self.metrics.inc("cache_entries", len(self.cache))
+
     def inspect_output(self, contents: list[str], calls: list[tuple[str, str]], offered: set) -> tuple[list[str], list[str]]:
         """calls = [(tool_name, arguments)]. Liefert (blockierende Gründe, Hinweise)."""
         block, notes = [], []
@@ -2824,6 +2976,7 @@ class Handler(BaseHTTPRequestHandler):
         except GuardBlock as g:
             gw.audit("blocked", req_id=self.req_id, client=client, kind=g.kind, kinds=g.kinds, status=g.status,
                      ms=int((time.monotonic() - self.t0) * 1000))
+            gw.note_guard_signal(client, g.kinds or [g.kind])   # 2.6.0: Session-Waechter
             gw.metrics.inc("blocked_total", kind=g.kind, client=client)
             if g.status in (403,) or g.kind in ("loop_detected",):
                 lvl = "alarm" if g.kind in ("canary_echo", "canary_leak", "output_guard") else "warn"
@@ -2914,6 +3067,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _with_budget(self, client: str, est: float, fn):
         L = self.gw.L
+        # 2.6.0: Reserve-Politik — ab budget_reserve_at des Tagesbudgets nur noch priority-1-Clients
+        ra = L.get("budget_reserve_at", 1.0)
+        if ra < 1.0 and self.gw.cfg["clients"][client].get("priority", 2) > 1:
+            d, _ = self.gw.ledger.spent()
+            if d >= L["budget_eur_per_day"] * ra:
+                raise GuardBlock(429, "budget_reserve",
+                                 f"Budget-Reserve aktiv ({d:.2f} EUR vom Tagesbudget verbraucht) — "
+                                 "nur priorisierte Clients", ["budget_reserve"])
         cli_sem = self.gw.cli_slots[client][1]
         if not cli_sem.acquire(blocking=False):
             raise GuardBlock(429, "concurrency", "zu viele parallele Anfragen (Client)", ["concurrency"])
@@ -3004,6 +3165,17 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.dumps(chat, ensure_ascii=False).encode()
                 if self._spot_ids:
                     self._audit_base["spotlight"] = len(self._spot_ids)
+            # 2.6.0: exakter Antwort-Cache — Schlusskoerper (nach DLP/Moderation/Spotlight), nur ohne stream
+            self._ckey = None
+            if not stream and gw.cfg["cache"]["enabled"]:
+                self._ckey = hashlib.sha256(client.encode() + b"\0" + model.encode() + b"\0" + body).hexdigest()
+                hit = gw.cache_get(self._ckey)
+                if hit:
+                    gw.metrics.inc("cache_hits_total", client=client)
+                    gw.audit("cache_hit", req_id=self.req_id, client=client, model=model)
+                    gw.ledger.record(client, model, "chat", 0, 0, 0, 0.0, "cache")
+                    self._booked = True
+                    return self._send(200, hit[0])
             try:
                 resp, used = gw.call_chat(client, chat, body, self.req_id)
             except GuardBlock:
@@ -3090,6 +3262,18 @@ class Handler(BaseHTTPRequestHandler):
         """Gemeinsame Ausgangsprüfung (nonstream + buffered)."""
         block, notes = self.gw.inspect_output(contents, calls, self._offered)
         notes = notes + self._spot_notes(contents, calls)          # 2026-11-25 (fix-b8)
+        # 2.6.0: Zweitmeinung — nur geloggte, verdächtige Ausgaben (Exfil-URL im Inhalt, Degeneration)
+        # bekommen einen zusaetzlichen Moderations-Call ueber den Ausgabetext (ohne Gespraechs-Kontext).
+        sr = self.gw.G["moderation"]["suspect_review"]
+        if not block and sr != "off" and getattr(self, "_mod_on", True) \
+                and any(n.startswith(("content_url:", "repetition")) for n in notes):
+            rb, rl = self.gw.moderate("\n".join(contents), "review")
+            if rb:
+                if sr == "block":
+                    block = block + ["suspect_review:" + c for c in rb]
+                else:
+                    notes = notes + ["suspect_review:" + c for c in rb]
+            notes = notes + ["suspect_review_logged:" + c for c in rl]
         if not block:
             mb, ml = (self.gw.moderate("\n".join(contents), "output") if getattr(self, "_mod_on", True)
                       else ([], []))
@@ -3141,6 +3325,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.dumps(j, ensure_ascii=False).encode()
         # 2026-11-24 (Sicherheitsreview): Notaus kann während der Ausgangs-Moderation erschienen sein -> nichts freigeben
         self._killswitch_poll(force=True)
+        if getattr(self, "_ckey", None):
+            self.gw.cache_put(self._ckey, data, j.get("usage"))   # 2.6.0: nur freigegebene Antworten
         self._finish(client, model, "chat", j.get("usage"), "ok", notes)
         return self._send(200, data)
 
@@ -4395,7 +4581,19 @@ def _selftest_spotlight(gw: Gateway) -> list[tuple[str, bool]]:
     ]
 
 
-def selftest(cfg: dict | None = None, out=None, quiet: bool = False) -> dict:
+def _load_corpus(path: str) -> tuple[list, list, list]:
+    """2.6.0: Korpus als Datei — {"attack": [cat,lang,kind,payload,expect], "benign": [cat,lang,kind,payload],
+    "edge": [lang,payload]} — ersetzt den eingebauten Korpus komplett (so bleibt er ueber Code-Updates stabil)."""
+    with open(path, encoding="utf-8") as f:
+        c = json.load(f)
+    for k in ("attack", "benign", "edge"):
+        if not isinstance(c.get(k), list) or not all(isinstance(t, list) and all(x is not None for x in t)
+                                                   for t in c[k]):
+            raise ValueError(f"corpus: {k} muss Liste von Tupeln sein")
+    return c["attack"], c["benign"], c["edge"]
+
+
+def selftest(cfg: dict | None = None, out=None, quiet: bool = False, corpus: tuple | None = None) -> dict:
     """Führt den Korpus aus. cfg = geladene Config (None = eingebaute Defaults). Liefert Zusammenfassung."""
     t0 = time.perf_counter()
     out = out or sys.stdout
@@ -4406,7 +4604,7 @@ def selftest(cfg: dict | None = None, out=None, quiet: bool = False) -> dict:
                                                                    "tools": ["*"], "endpoints": ["chat"]})}
     cfg["loop_guard"] = {"window_s": 1, "max_identical": 10 ** 9}
     gw = Gateway(cfg, offline=True)
-    A, B, E = _selftest_corpus()
+    A, B, E = corpus if corpus is not None else _selftest_corpus()
     offered = {p[0] for _, _, k, p, *_ in A + B + E if k == "call"}
 
     def hit_of(kind, sig):
@@ -4496,18 +4694,35 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "report":
         return report(cfg_path)
     if len(sys.argv) > 1 and sys.argv[1] == "selftest":
-        # 2026-11-25 (Übernahme aus Vergleich): selftest [config] — offline; ohne Argument eingebaute Defaults
-        cfg = None
-        if len(sys.argv) > 2:
-            try:
-                cfg = load_config(sys.argv[2])
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                print(f"config ungültig: {type(e).__name__}: {e}", file=sys.stderr)
-                return 2
-            print(f"Config: {sys.argv[2]}")
-        else:
-            print("Config: eingebaute Defaults")
-        return 0 if selftest(cfg)["ok"] else 1
+        # 2.6.0: selftest [config] [--corpus DATEI] [--json] — offline; ohne Argument eingebaute Defaults
+        cfg, corpus, as_json = None, None, False
+        for a in sys.argv[2:]:
+            if a == "--json":
+                as_json = True
+            elif a.startswith("--corpus="):
+                try:
+                    corpus = _load_corpus(a.split("=", 1)[1])
+                except (OSError, ValueError) as e:
+                    print(f"corpus ungültig: {e}", file=sys.stderr)
+                    return 2
+            elif a.endswith(".json") and os.path.isfile(a) and not a.startswith("--"):
+                try:
+                    cfg = load_config(a)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    print(f"config ungültig: {type(e).__name__}: {e}", file=sys.stderr)
+                    return 2
+        res = selftest(cfg, quiet=as_json, corpus=corpus)
+        if as_json:
+            print(json.dumps({"ok": res["ok"], "per_cat": {k: list(v) for k, v in res["per_cat"].items()},
+                              "missed": res["missed"], "false_pos": res["false_pos"], "gaps": res["gaps"],
+                              "gaps_caught": res["gaps_caught"], "edge": res["edge"],
+                              "mod_failed": res["mod_failed"], "spot_failed": res["spot_failed"],
+                              "n_attack": res["n_attack"], "n_benign": res["n_benign"],
+                              "seconds": round(res["seconds"], 3)}, ensure_ascii=False, indent=1))
+            return 0 if res["ok"] else 1
+        if not corpus:
+            print("Config: " + (sys.argv[2] if cfg else "eingebaute Defaults"))
+        return 0 if res["ok"] else 1
     if len(sys.argv) > 1 and sys.argv[1] == "check-config":
         # 2026-11-24 (Sicherheitsreview): klare Fehlermeldung (Exit 1) statt Traceback; unbekannte Schlüssel als Warnung
         try:
