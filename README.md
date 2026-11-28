@@ -2,6 +2,7 @@
 
 Der LLM-Gateway (llmproxy) der privatius-hermes-Installation auf `privatius-aicore`.
 Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Erkennung.
+Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy darf.
 
 Übernommen aus `Ble1st/privatius-hermes` (Stand 2026-11-24, llmproxy v2.5):
 
@@ -9,6 +10,9 @@ Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Er
 - `systemd/llmproxy.service` — Unit (127.0.0.1:8090, systemd-creds für Keys)
 - `systemd/llmproxy-report.service` — Tagesbericht per Signal (oneshot)
 - `systemd/dropins/llmproxy.service.d/` — NetBird-DNS, Köder-Limits
+- `opt/privatius/voxtral-stt/voxtral_stt.py` — Audio→Text, TTS, OCR (Ziel: `/opt/privatius/voxtral-stt/`)
+- `systemd/voxtral-stt.service`, `systemd/sockets/voxtral-stt.socket`
+- `etc/privatius/voxtral-stt.json` — Config (Ziel: `/etc/privatius/voxtral-stt.json`)
 
 Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
 (`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).

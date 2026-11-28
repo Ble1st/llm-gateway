@@ -1,0 +1,54 @@
+# Ziel: /etc/systemd/system/voxtral-stt.service
+[Unit]
+Description=voxtral-stt (Sprache <-> Text + Texterkennung via llmproxy -> Mistral)
+Requires=voxtral-stt.socket
+After=voxtral-stt.socket llmproxy.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=stt
+Group=stt
+ExecStart=/usr/bin/python3 -I -B /opt/privatius/voxtral-stt/voxtral_stt.py
+LoadCredentialEncrypted=llmproxy-token:/etc/privatius/creds/llmproxy-token-stt.cred
+StateDirectory=voxtral-stt
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+IPAddressAllow=localhost
+IPAddressDeny=any
+MemoryMax=320M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target

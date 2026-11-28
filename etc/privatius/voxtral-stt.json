@@ -1,0 +1,9 @@
+{
+ "tts_voice": "voice_481",
+ "rate_per_hour": 240,
+ "rate_per_day": 1500,
+ "model": "voxtral-small-transcribe-3-0",
+ "tts_rate_per_hour": 400,
+ "tts_rate_per_day": 3000,
+ "_hinweis_limits": "2026-11-21: 16 feste Ansagen je Neustart + Sprachausgabe je Satz. Vorher 40/h und 200/Tag -> nach 3 Neustarts erschoepft."
+}
