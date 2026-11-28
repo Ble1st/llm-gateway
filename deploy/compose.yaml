@@ -26,7 +26,12 @@ services:
       # Killswitch (read-only) und NOTAUS-Anforderung (schreibbar)
       - ./llmproxy.disabled:/etc/privatius/llmproxy.disabled:ro
       - ./run/privatius-notaus:/run/privatius-notaus
+      # NOTAUS-Anforderung bei scharfem Koeder-Treffer: der llmproxy schreibt
+      # llmproxy.<ms> in koeder_spool; die Host-Path-Unit privatius-koeder.path
+      # (hermes-gateways) triggert privatius-notaus --koeder -> NOTAUS.
+      # Config: koeder_spool = /run/privatius-koeder
       # Alarmkanal: Socket-Verzeichnis gemeinsam mit dem notification-gateway
       - ./run/sockets:/run/signal-broker
+      - ./run/privatius-koeder:/run/privatius-koeder
     tmpfs:
       - /run/secrets:uid=1000,gid=1000,mode=0700
