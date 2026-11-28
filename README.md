@@ -1,0 +1,15 @@
+# llm-gateway
+
+Der LLM-Gateway (llmproxy) der privatius-hermes-Installation auf `privatius-aicore`.
+Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Erkennung.
+
+Übernommen aus `Ble1st/privatius-hermes` (Stand 2026-11-24, llmproxy v2.5):
+
+- `opt/privatius/llmproxy/llmproxy.py` — der Dienst (Ziel: `/opt/privatius/llmproxy/`)
+- `systemd/llmproxy.service` — Unit (127.0.0.1:8090, systemd-creds für Keys)
+- `systemd/llmproxy-report.service` — Tagesbericht per Signal (oneshot)
+- `systemd/dropins/llmproxy.service.d/` — NetBird-DNS, Köder-Limits
+
+Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
+(`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).
+Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/04-credentials.md`.

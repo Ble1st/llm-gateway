@@ -1,0 +1,26 @@
+# Ziel: /etc/systemd/system/llmproxy-report.service
+[Unit]
+Description=llmproxy Tagesbericht per Signal
+
+[Service]
+Type=oneshot
+User=llmproxy
+Group=llmproxy
+SupplementaryGroups=notify
+Environment=LLMPROXY_CONFIG=/etc/privatius/llmproxy.json
+ExecStart=/usr/bin/python3 -I -B /opt/privatius/llmproxy/llmproxy.py report
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
