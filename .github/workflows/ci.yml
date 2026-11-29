@@ -1,0 +1,44 @@
+# CI für llm-gateway — cargo build/test (Unit- und Rust-Integrationstests) plus die
+# Python-Integrationstests gegen den Mock-Upstream (nur stdlib, kein Netz nach außen).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build (locked)
+        run: cargo build --locked --all-targets
+
+      - name: Rust-Tests (Unit + Integrationstest layers.rs mit Mock-Upstream)
+        run: cargo test --locked
+
+      - name: Python-Integrationstest (18 Checks, Mock-Upstream)
+        run: python3 tests/integration.py
+
+      - name: Schutz-Ebenen-Test (19 Ebenen)
+        run: python3 tests/protection_layers.py
+
+      - name: Shell-Syntax (deploy, tools)
+        run: |
+          set -e
+          for f in deploy/secrets-from-env.sh tools/selftest-diff.sh $(find systemd -type f); do
+            head -c2 "$f" | grep -q '#!' || continue
+            read -r interp _ < "$f" || true
+            case "$interp" in *bash|*/sh|*sh) bash -n "$f" && echo "  ok: $f" ;; esac
+          done
