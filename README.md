@@ -91,6 +91,9 @@ Killswitch an/aus, SSE-Streaming.
   Killswitch `/srv/hermes-stack/run/killswitch`
 - Ablage: `~hermes/.config/containers/systemd/`, dann
   `systemctl --user daemon-reload && systemctl --user restart llmproxy`
+- Build auf dem Server: Die Egress-Positivliste (`privatius-egress`) laesst fuer uid `hermes` nur
+  Mistral/Signal/IONOS zu. Vor `podman build`/`pull` also `privatius-egress open 20`, danach
+  `privatius-egress close`. llmproxy selbst braucht nur `api.mistral.ai`/`api.eu.mistral.ai`:443.
 
 ## Rootless-Container (Compose)
 
