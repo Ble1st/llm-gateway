@@ -1,0 +1,24 @@
+[Unit]
+Description=llmproxy (Rust) - Gateway zum LLM
+
+[Container]
+ContainerName=llmproxy
+Image=localhost/llmproxy-rust:2.7.2
+Pod=hermes-gateway.pod
+ReadOnly=true
+DropCapability=all
+Environment=LLMPROXY_CONFIG=/etc/privatius/llmproxy.json
+Environment=LLMPROXY_SECRETS_DIR=/run/secrets
+Volume=/srv/hermes-stack/llmproxy.json:/etc/privatius/llmproxy.json:ro
+Volume=/srv/hermes-stack/run/killswitch:/etc/privatius/killswitch
+Volume=/srv/hermes-stack/secrets:/run/secrets:ro
+Volume=/srv/hermes-stack/state/llmproxy:/var/lib/llmproxy
+Volume=/srv/hermes-stack/run/sockets:/run/sockets
+PodmanArgs=--security-opt no-new-privileges=true
+
+[Service]
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

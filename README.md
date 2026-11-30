@@ -1,6 +1,6 @@
 # llm-gateway
 
-Der LLM-Gateway (llmproxy **v2.6.0**) der privatius-hermes-Installation auf `privatius-aicore`.
+Der LLM-Gateway (llmproxy **v2.7.2**) der privatius-hermes-Installation auf `privatius-aicore`.
 Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Erkennung.
 Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy darf.
 
@@ -17,6 +17,27 @@ Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy da
 Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
 (`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).
 Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/04-credentials.md`.
+
+## v2.7.x — Mistral-Kompatibilitaet und Streaming-Fix (2026-11-30)
+
+Deployt als Podman-Quadlet im Pod `hermes-gateway` (siehe `deploy/quadlet/`), Image
+`localhost/llmproxy-rust:2.7.2`, gebaut mit `podman build -f Containerfile.rust`.
+
+- **v2.7.0** — Mistral-Upstream ist strikt (422 `extra_forbidden`): OpenAI-SDK-Felder
+  (`user`, `metadata`, `store`, `web_search_options`, `logit_bias`) werden entfernt,
+  Rolle `developer` -> `system`; `reasoning_effort` ausserhalb von
+  `none/low/high/xhigh/max` (z. B. `medium`, Fehler 3051) wird auf `high` gesetzt;
+  Upstream-Fehler werden mit Body auf stderr protokolliert.
+- **v2.7.1** — Streaming-Fix: `stream_response` wertete nur String-Deltas in `content`
+  aus. `tool_calls`-Deltas und Array-Content (Mistral-Thinking-Bloecke) gingen verloren,
+  `finish_reason` war immer `stop` — der Agent sah "Empty response". Jetzt werden
+  Tool-Call-Deltas je `index` zusammengesetzt (id/name/arguments), Thinking als
+  `reasoning_content` weitergegeben und der echte `finish_reason` uebernommen
+  (`tool_calls`, falls Tool-Calls vorhanden). Ausgangs-Guards und DLP-Schwaerzung
+  pruefen jetzt auch die Tool-Argumente im Stream.
+- **v2.7.2** — Felder in Nachrichten per Positivliste (`role`, `content`, `name`,
+  `tool_calls`, `tool_call_id`, `prefix`): Agenten senden Reasoning aus dem Verlauf als
+  `reasoning`/`reasoning_content`/`reasoning_details` zurueck, Mistral lehnte mit 422 ab.
 
 ## v2.6.0 — Update-faehige Regeln, Session-Waechter, Cache, Routing, Reserve
 
@@ -60,6 +81,16 @@ Injection-Soft-Block, DLP-Schwaerzung in der Antwort, Antwort-Cache (kein
 zweiter Upstream-Call, `/metrics`), Client-Budget, Budget-Reserve je priority,
 Moderations-Block, Köder-Testtoken (403 ohne Sperre), Session-Wächter,
 Killswitch an/aus, SSE-Streaming.
+
+## Rootless-Container (Podman-Quadlet, aktueller Betrieb)
+
+- `deploy/quadlet/hermes-gateway.pod` — gemeinsamer Pod (Loopback geteilt mit hermes-agent,
+  signal-broker, signal-rpc-filter, email-gateway), nur `127.0.0.1:8090` veroeffentlicht
+- `deploy/quadlet/llmproxy.container` — `ReadOnly`, `DropCapability=all`, `no-new-privileges`;
+  Config `/srv/hermes-stack/llmproxy.json`, Secrets `/srv/hermes-stack/secrets` (ro),
+  Killswitch `/srv/hermes-stack/run/killswitch`
+- Ablage: `~hermes/.config/containers/systemd/`, dann
+  `systemctl --user daemon-reload && systemctl --user restart llmproxy`
 
 ## Rootless-Container (Compose)
 

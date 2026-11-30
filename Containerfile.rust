@@ -1,0 +1,16 @@
+# llmproxy (Rust) - Build aus src/, kein Python. Server-Build: podman build -f Containerfile.rust -t localhost/llmproxy-rust:<version> .
+FROM rust:1-slim-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -g 1000 llmproxy && useradd -u 1000 -g 1000 -m -s /usr/sbin/nologin llmproxy \
+ && mkdir -p /var/lib/llmproxy /etc/privatius /run/secrets
+COPY --from=build /src/target/release/llmproxy /usr/local/bin/llmproxy
+USER 1000:1000
+EXPOSE 8090
+VOLUME ["/var/lib/llmproxy"]
+ENTRYPOINT ["/usr/local/bin/llmproxy"]

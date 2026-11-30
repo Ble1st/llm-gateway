@@ -1,0 +1,9 @@
+# Pod fuer den hermes-Stack: gemeinsames Netz (Loopback 8085/8086/8090/8000 intern)
+[Unit]
+Description=Hermes-Gateway-Pod (privatius-aicore)
+
+[Install]
+WantedBy=default.target
+
+[Pod]
+PublishPort=127.0.0.1:8090:8090

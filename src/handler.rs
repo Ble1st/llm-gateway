@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub const VERSION: &str = "2.6.0";
+pub const VERSION: &str = "2.7.2";
 
 pub struct AppState {
     pub cfg: Value,
@@ -290,6 +290,36 @@ pub async fn chat(st: St, client: String, body: Value) -> Response {
 
     let mut chat = body.clone();
     chat["model"] = Value::String(model.clone());
+    // 2026-11-30 (v2.7): Mistral-Upstream ist strikt (422 extra_forbidden / union_tag_invalid):
+    // OpenAI-SDK-Felder, die die API nicht kennt, entfernen; "developer"-Rolle -> "system".
+    if let Some(obj) = chat.as_object_mut() {
+        for k in ["user", "metadata", "store", "web_search_options", "logit_bias"] {
+            obj.remove(k);
+        }
+        // 2026-11-30: Agenten senden reasoning_effort "medium" — DeepSeek-Modelle bei Mistral
+        // unterstuetzen nur none/low/high/xhigh/max (Fehler 3051). Ungueltige Werte -> "high".
+        const ALLOWED_RE: [&str; 5] = ["none", "low", "high", "xhigh", "max"];
+        if let Some(re) = obj.get("reasoning_effort").and_then(|v| v.as_str()) {
+            if !ALLOWED_RE.contains(&re) {
+                obj.insert("reasoning_effort".into(), Value::String("high".into()));
+            }
+        }
+    }
+    if let Some(arr) = chat.get_mut("messages").and_then(|m| m.as_array_mut()) {
+        for m in arr.iter_mut() {
+            if m.get("role").and_then(|r| r.as_str()) == Some("developer") {
+                m["role"] = Value::String("system".into());
+            }
+            // 2026-11-30: Agenten legen die Reasoning-Spur (z.B. DeepSeek) in alten
+            // assistant-Nachrichten ab und senden sie im Verlauf mit — Mistral: 422
+            // v2.7.2: Positivliste statt Einzelfelder — Agenten haengen weitere Felder an
+            // (reasoning, reasoning_details, ...), Mistral antwortet dann mit 422 extra_forbidden.
+            if let Some(o) = m.as_object_mut() {
+                const KEEP: [&str; 6] = ["role", "content", "name", "tool_calls", "tool_call_id", "prefix"];
+                o.retain(|k, _| KEEP.contains(&k.as_str()));
+            }
+        }
+    }
     let stream = chat.get("stream").and_then(|s| s.as_bool()).unwrap_or(false);
     let mut msgs = chat.get("messages").cloned().unwrap_or(json!([]));
     if !msgs.is_array() || msgs.as_array().map(|a| a.is_empty()).unwrap_or(true) {
@@ -508,6 +538,7 @@ async fn run_chat(st: &St, client: &str, model: &str, mut chat: Value, stream: b
     if !r.status().is_success() {
         let status = r.status().as_u16();
         let body = r.bytes().await.unwrap_or_default();
+        eprintln!("upstream error {status} (model {model}): {}", String::from_utf8_lossy(&body));
         return Ok(err(if (400..600).contains(&status) { status } else { 502 }, "upstream error", "upstream")
             .with_body(body.to_vec()));
     }
@@ -738,12 +769,40 @@ fn book(st: &St, client: &str, model: &str, j: &Value, outcome: &str) {
     budget_alerts(st);
 }
 
+// 2026-11-30 (v2.7.1): Upstream-Stream vollstaendig auswerten. Vorher wurden nur String-Deltas
+// in "content" gesammelt — tool_calls-Deltas und Array-Content (Mistral-Thinking-Bloecke) gingen
+// verloren, finish_reason war immer "stop" => Agent sah "Empty response".
+fn delta_text_parts(c: &Value, text: &mut String, think: &mut String) {
+    match c {
+        Value::String(s) => text.push_str(s),
+        Value::Array(parts) => {
+            for p in parts {
+                match p.get("type").and_then(|t| t.as_str()) {
+                    Some("text") => if let Some(s) = p.get("text").and_then(|t| t.as_str()) { text.push_str(s) },
+                    Some("thinking") => {
+                        if let Some(inner) = p.get("thinking") {
+                            let mut dummy = String::new();
+                            delta_text_parts(inner, think, &mut dummy);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn stream_response(st: &St, client: &str, model: &str, raw: Vec<u8>, _chat: Value) -> Response {
     let text = String::from_utf8_lossy(&raw);
     let mut content = String::new();
+    let mut reasoning = String::new();
     let mut usage = json!({});
+    let mut finish_reason = String::from("stop");
+    // index -> (id, type, name, arguments)
+    let mut calls: std::collections::BTreeMap<u64, (String, String, String, String)> = Default::default();
     for line in text.lines() {
-        let Some(data) = line.strip_prefix("data: ") else { continue };
+        let Some(data) = line.strip_prefix("data:").map(|d| d.trim_start()) else { continue };
         if data.trim() == "[DONE]" {
             continue;
         }
@@ -751,14 +810,38 @@ async fn stream_response(st: &St, client: &str, model: &str, raw: Vec<u8>, _chat
         if let Some(u) = j.get("usage").filter(|u| !u.is_null()) {
             usage = u.clone();
         }
-        if let Some(ch) = j.get("choices").and_then(|c| c.as_array()).and_then(|a| a.first()) {
-            if let Some(c) = ch.get("delta").and_then(|d| d.get("content")).and_then(|c| c.as_str()) {
-                content.push_str(c);
+        let Some(ch) = j.get("choices").and_then(|c| c.as_array()).and_then(|a| a.first()) else { continue };
+        if let Some(fr) = ch.get("finish_reason").and_then(|f| f.as_str()) {
+            finish_reason = fr.to_string();
+        }
+        let Some(d) = ch.get("delta") else { continue };
+        if let Some(c) = d.get("content") {
+            delta_text_parts(c, &mut content, &mut reasoning);
+        }
+        for k in ["reasoning_content", "reasoning"] {
+            if let Some(r) = d.get(k).and_then(|r| r.as_str()) {
+                reasoning.push_str(r);
+            }
+        }
+        for (pos, t) in d.get("tool_calls").and_then(|t| t.as_array()).into_iter().flatten().enumerate() {
+            let idx = t.get("index").and_then(|i| i.as_u64()).unwrap_or(pos as u64);
+            let e = calls.entry(idx).or_default();
+            if let Some(id) = t.get("id").and_then(|v| v.as_str()) { if !id.is_empty() { e.0 = id.to_string(); } }
+            if let Some(ty) = t.get("type").and_then(|v| v.as_str()) { e.1 = ty.to_string(); }
+            if let Some(f) = t.get("function") {
+                if let Some(n) = f.get("name").and_then(|v| v.as_str()) { e.2.push_str(n); }
+                match f.get("arguments") {
+                    Some(Value::String(a)) => e.3.push_str(a),
+                    Some(v @ Value::Object(_)) => e.3.push_str(&v.to_string()),
+                    _ => {}
+                }
             }
         }
     }
-    let contents = vec![content.clone()];
-    if let Some(block) = inspect_output(st, &contents, &[]).await {
+    let call_pairs: Vec<(String, String)> = calls.values().map(|c| (c.2.clone(), c.3.clone())).collect();
+    let mut contents = vec![content.clone()];
+    contents.extend(call_pairs.iter().map(|(_, a)| a.clone()));
+    if let Some(block) = inspect_output(st, &contents, &call_pairs).await {
         if let Some(r) = note_signal(st, client, "output_guard") {
             return r;
         }
@@ -768,23 +851,42 @@ async fn stream_response(st: &St, client: &str, model: &str, raw: Vec<u8>, _chat
         return block;
     }
     let cached = st.known_secrets.clone();
-    let (red, counts) = guard::dlp_redact(&content, &cached,
-        &json!({"known_secret": "redact", "private_key": "redact", "api_key": "redact", "jwt": "redact"})
-            .as_object().unwrap().clone());
+    let rules = json!({"known_secret": "redact", "private_key": "redact", "api_key": "redact", "jwt": "redact"})
+        .as_object().unwrap().clone();
+    let (red, counts) = guard::dlp_redact(&content, &cached, &rules);
     let final_content = if counts.is_empty() { content.clone() } else { red };
     let rid = hex::encode(randbytes(8));
-    let chunk = |content: &str, finish: bool, usage: &Value| -> String {
+    let tool_json: Vec<Value> = calls.iter().map(|(i, c)| {
+        let (ared, acnt) = guard::dlp_redact(&c.3, &cached, &rules);
+        json!({"index": i,
+               "id": if c.0.is_empty() { format!("call_{rid}_{i}") } else { c.0.clone() },
+               "type": if c.1.is_empty() { "function".to_string() } else { c.1.clone() },
+               "function": {"name": c.2, "arguments": if acnt.is_empty() { c.3.clone() } else { ared }}})
+    }).collect();
+    if !tool_json.is_empty() && finish_reason == "stop" {
+        finish_reason = "tool_calls".into();
+    }
+    let mut delta = serde_json::Map::new();
+    delta.insert("role".into(), json!("assistant"));
+    delta.insert("content".into(), json!(final_content));
+    if !reasoning.is_empty() {
+        delta.insert("reasoning_content".into(), json!(reasoning));
+    }
+    if !tool_json.is_empty() {
+        delta.insert("tool_calls".into(), Value::Array(tool_json));
+    }
+    let zero = json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0});
+    let mk = |delta: Value, finish: Value, usage: &Value| -> String {
         json!({
             "id": format!("chatcmpl-{rid}"), "object": "chat.completion.chunk", "created": now_ts(),
             "model": model,
-            "choices": [{"index": 0,
-                "delta": if finish { json!({}) } else { json!({"content": content}) },
-                "finish_reason": if finish { json!("stop") } else { json!(null) }}],
-            "usage": if finish { usage.clone() } else { json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}) }
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            "usage": usage
         }).to_string()
     };
     let sse = format!("data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                      chunk(&final_content, false, &usage), chunk("", true, &usage));
+                      mk(Value::Object(delta), Value::Null, &zero),
+                      mk(json!({}), json!(finish_reason), &usage));
     book(st, client, model, &json!({"usage": usage}), "ok");
     Response::builder().status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/event-stream")
