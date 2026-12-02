@@ -1,6 +1,7 @@
 mod config;
 mod guard;
 mod handler;
+mod media;
 mod state;
 mod validators;
 
@@ -38,6 +39,26 @@ async fn metrics(axum::extract::State(c): axum::extract::State<Ctx>, headers: He
         .header(header::CONTENT_TYPE, "text/plain; version=0.0.4")
         .body(Body::from(c.st.metrics.render())).unwrap()
 }
+
+macro_rules! media_route {
+    ($name:ident, $f:path) => {
+        async fn $name(axum::extract::State(c): axum::extract::State<Ctx>,
+                       headers: HeaderMap, body: axum::body::Bytes) -> Response {
+            let Some(client) = handler::authenticate(&c.st, &headers) else {
+                c.st.metrics.inc("auth_fail_total", 1);
+                return err(401, "unauthorized", "auth");
+            };
+            let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+                return err(400, "kein JSON", "invalid_request");
+            };
+            c.st.metrics.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            $f(c.st.clone(), client, v).await
+        }
+    };
+}
+media_route!(images_route, media::images);
+media_route!(ocr_route, media::ocr);
+media_route!(embeddings_route, media::embeddings);
 
 async fn chat_route(axum::extract::State(c): axum::extract::State<Ctx>,
                     headers: HeaderMap, body: axum::extract::Json<Value>) -> Response {
@@ -133,6 +154,10 @@ async fn main() {
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics))
         .route("/v1/chat/completions", post(chat_route).get(not_found))
+        .route("/v1/privatius/images", post(images_route))
+        .route("/v1/embeddings", post(embeddings_route))
+        // 20 MB Datei = rund 27 MB Base64
+        .route("/v1/ocr", post(ocr_route).layer(axum::extract::DefaultBodyLimit::max(28_000_000)))
         .fallback(not_found)
         .with_state(Ctx { st });
     let addr = format!("{host}:{port}");

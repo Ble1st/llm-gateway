@@ -65,6 +65,15 @@ impl Ledger {
                      rusqlite::params![day, client], |r| r.get(0)).unwrap_or(0.0)
     }
 
+    /// Erfolgreiche Aufrufe eines Endpunkts in den letzten `secs` Sekunden
+    pub fn count_since(&self, client: &str, endpoint: &str, secs: u64) -> i64 {
+        let ab = now_ts().saturating_sub(secs) as i64;
+        let db = self.db.lock().unwrap();
+        // Im Zweifel (DB-Fehler) gilt das Limit als erreicht
+        db.query_row("SELECT COUNT(*) FROM usage_v2 WHERE client=? AND endpoint=? AND CAST(ts AS INTEGER)>=?",
+                     rusqlite::params![client, endpoint, ab], |r| r.get(0)).unwrap_or(i64::MAX)
+    }
+
     pub fn record(&self, client: &str, model: &str, endpoint: &str,
                   pt: i64, ct: i64, cached: i64, cost: f64, outcome: &str) {
         let (ts, day, month) = Self::now_parts();

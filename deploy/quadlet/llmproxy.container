@@ -3,7 +3,7 @@ Description=llmproxy (Rust) - Gateway zum LLM
 
 [Container]
 ContainerName=llmproxy
-Image=localhost/llmproxy-rust:2.7.2
+Image=localhost/llmproxy-rust:2.8.0
 Pod=hermes-gateway.pod
 ReadOnly=true
 DropCapability=all

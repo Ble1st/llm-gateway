@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub const VERSION: &str = "2.7.2";
+pub const VERSION: &str = "2.8.0";
 
 pub struct AppState {
     pub cfg: Value,
@@ -97,7 +97,7 @@ pub fn killswitch(st: &St) -> bool {
     !p.is_empty() && std::path::Path::new(p).exists()
 }
 
-fn client_cfg<'a>(st: &'a St, client: &str) -> &'a Value {
+pub fn client_cfg<'a>(st: &'a St, client: &str) -> &'a Value {
     st.cfg.get("clients").unwrap().get(client).unwrap()
 }
 
@@ -213,7 +213,7 @@ fn messages_text(msgs: &Value) -> String {
     out.join("\n")
 }
 
-fn budget_alerts(st: &St) {
+pub fn budget_alerts(st: &St) {
     let (d, m) = st.ledger.spent(None);
     let day_budget = get_f(&st.cfg, &["limits", "budget_eur_per_day"], 5.0);
     let month_budget = get_f(&st.cfg, &["limits", "budget_eur_per_month"], 60.0);
@@ -235,15 +235,15 @@ fn budget_alerts(st: &St) {
     }
 }
 
-pub async fn chat(st: St, client: String, body: Value) -> Response {
+/// Koeder, Notaus und Rate-Limit: gilt fuer alle Endpunkte
+pub fn vorpruefung(st: &St, client: &str, koeder_text: &str) -> Option<Response> {
     if st.koeder.locked.load(Ordering::SeqCst) {
-        return block_kind(&st, "gesperrt", "gesperrt (Sicherheitsalarm)", 503);
+        return Some(block_kind(st, "gesperrt", "gesperrt (Sicherheitsalarm)", 503));
     }
-    if killswitch(&st) {
-        return block_kind(&st, "disabled", "llmproxy per Notaus gesperrt", 503);
+    if killswitch(st) {
+        return Some(block_kind(st, "disabled", "llmproxy per Notaus gesperrt", 503));
     }
-    let koeder_text = body.to_string();
-    match st.koeder.pruefe(&koeder_text) {
+    match st.koeder.pruefe(koeder_text) {
         Some(true) => {
             st.koeder.locked.store(true, Ordering::SeqCst);
             // NOTAUS anfordern (privatius-koeder.path -> privatius-notaus --koeder):
@@ -255,15 +255,22 @@ pub async fn chat(st: St, client: String, body: Value) -> Response {
                 let _ = std::fs::write(&path, "koeder body\n");
             }
             st.notifier.send("Köder-Zugangsdaten erkannt — Dienst gesperrt, NOTAUS angefordert", "koeder", "alarm");
-            return block_kind(&st, "koeder", "Anfrage abgelehnt", 403);
+            return Some(block_kind(st, "koeder", "Anfrage abgelehnt", 403));
         }
         Some(false) => {
-            return block_kind(&st, "koeder_test", "Anfrage abgelehnt", 403);
+            return Some(block_kind(st, "koeder_test", "Anfrage abgelehnt", 403));
         }
         None => {}
     }
-    if !rate_check(&st, &client) {
-        return block_kind(&st, "rate_limit", "rate limit", 429);
+    if !rate_check(st, client) {
+        return Some(block_kind(st, "rate_limit", "rate limit", 429));
+    }
+    None
+}
+
+pub async fn chat(st: St, client: String, body: Value) -> Response {
+    if let Some(r) = vorpruefung(&st, &client, &body.to_string()) {
+        return r;
     }
     let cc = client_cfg(&st, &client);
     if get_u(cc, &["max_concurrent"], 4) < 1 {
@@ -685,7 +692,7 @@ async fn inspect_output(st: &St, contents: &[String], calls: &[(String, String)]
     None
 }
 
-async fn moderate(st: &St, text: &str, direction: &str) -> (Vec<String>, Vec<String>) {
+pub async fn moderate(st: &St, text: &str, direction: &str) -> (Vec<String>, Vec<String>) {
     let mode = get(&st.cfg, &["guardrails", "moderation", "mode"]).as_str().unwrap_or("block");
     if mode == "off" || text.trim().is_empty() {
         return (vec![], vec![]);

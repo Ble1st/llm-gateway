@@ -80,6 +80,9 @@ const DEFAULTS_JSON: &str = r####"{        "listen": {"host": "127.0.0.1", "port
                                      "dangerous_and_criminal_content": 0.9}
             }
         },
+        "images": {"model": "mistral-medium-latest", "per_hour": 5, "per_day": 15, "price_eur": 0.10,
+                   "max_bytes": 10000000, "max_prompt_chars": 2000, "timeout": 120,
+                   "instructions": "Erzeuge mit dem Werkzeug image_generation genau ein Bild nach der Beschreibung. Stelle keine Rückfragen. Bilde keine realen Personen nach. Schreibe keine persönlichen Daten ins Bild. Antworte außer dem Bild nur mit einer kurzen Bildunterschrift auf Deutsch (ein Satz)."},
         "metrics": {"buckets_s": [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600]},
         "selftest": {"on_check_config": "warn"}}"####;
 
