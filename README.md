@@ -1,6 +1,6 @@
 # llm-gateway
 
-Der LLM-Gateway (llmproxy **v2.8.0**) der privatius-hermes-Installation auf `privatius-aicore`.
+Der LLM-Gateway (llmproxy **v2.8.2**) der privatius-hermes-Installation auf `privatius-aicore`.
 Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Erkennung.
 Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy darf.
 
@@ -26,9 +26,11 @@ Neue Endpunkte (`src/media.rs`). Köder, Notaus und Rate-Limit gelten wie beim C
 
 - `POST /v1/ocr` — nur `data:`-URLs, keine fremden Adressen, Body bis 28 MB; Preis `eur_per_page`
 - `POST /v1/embeddings`
-- `POST /v1/privatius/images` — Limits und Preis unter `images`. **Funktioniert derzeit nicht:**
-  Mistral liefert statt einer `file_id` nur eine signierte URL auf einem Azure-Speicher
-  (mit `store: true` und über einen Agenten ebenso). Der Abruf dieser URL ist nicht eingebaut.
+- `POST /v1/privatius/images` — Limits und Preis unter `images`
+- **v2.8.1** — Mistral liefert statt einer `file_id` meist nur eine signierte URL. llmproxy holt sie ab,
+  aber nur von `mistralaiblackforestprod.blob.core.windows.net` (https, Port 443, keine Weiterleitungen,
+  kein API-Schluessel). Der Host muss in der Egress-Liste stehen.
+- **v2.8.2** — Links werden aus der Bildunterschrift entfernt (dort stand die signierte URL).
 
 ## v2.7.x — Mistral-Kompatibilitaet und Streaming-Fix (2026-11-30)
 

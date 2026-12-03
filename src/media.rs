@@ -124,6 +124,59 @@ pub fn bild_ausgabe(j: &Value) -> (String, Vec<String>) {
     (texte.join(" ").trim().to_string(), ids)
 }
 
+/// Bildunterschrift ohne Markdown-Bild und Links: das Modell haengt die signierte URL an
+pub fn ohne_links(s: &str) -> String {
+    let ende = ["![", "](", "http://", "https://"].iter().filter_map(|m| s.find(m)).min().unwrap_or(s.len());
+    s[..ende].trim().to_string()
+}
+
+/// Einziger Host, von dem eine signierte Bild-URL abgerufen wird (Freigabe des Besitzers 2026-12-03)
+const BILD_HOST: &str = "mistralaiblackforestprod.blob.core.windows.net";
+
+/// Nur https, genau dieser Host, Standard-Port, keine Zugangsdaten in der URL
+pub fn bild_url_ok(s: &str) -> Option<reqwest::Url> {
+    let u = reqwest::Url::parse(s).ok()?;
+    (s.len() <= 4096 && u.scheme() == "https" && u.host_str() == Some(BILD_HOST) && u.port().is_none()
+        && u.username().is_empty() && u.password().is_none()).then_some(u)
+}
+
+/// Signierte Bild-URLs aus den tool.execution-Eintraegen; "result" kann Text oder JSON als Text sein
+pub fn bild_urls(j: &Value) -> Vec<reqwest::Url> {
+    fn sammeln(v: &Value, tiefe: u8, out: &mut Vec<reqwest::Url>) {
+        if tiefe == 0 { return; }
+        match v {
+            Value::Object(o) => o.values().for_each(|x| sammeln(x, tiefe - 1, out)),
+            Value::Array(a) => a.iter().for_each(|x| sammeln(x, tiefe - 1, out)),
+            Value::String(s) => {
+                if let Ok(inner @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(s) {
+                    return sammeln(&inner, tiefe - 1, out);
+                }
+                for (i, _) in s.match_indices("https://") {
+                    let ende = s[i..].find(|c: char| c.is_whitespace() || "\"'<>()\\".contains(c)).map_or(s.len(), |e| i + e);
+                    if let Some(u) = bild_url_ok(&s[i..ende]) { if !out.contains(&u) { out.push(u); } }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for e in j.get("outputs").and_then(|o| o.as_array()).into_iter().flatten() {
+        if e.get("type").and_then(|t| t.as_str()) == Some("tool.execution") { sammeln(e, 8, &mut out); }
+    }
+    out
+}
+
+/// Abruf ohne Schluessel, ohne Weiterleitungen, ohne Proxy. Die URL nie protokollieren (Signatur).
+async fn bild_holen(u: reqwest::Url, t: u64, max: usize) -> Result<Vec<u8>, &'static str> {
+    let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().https_only(true)
+        .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(t)).build().map_err(|_| "Bild nicht abrufbar")?;
+    match c.get(u).send().await {
+        Ok(r) if r.status().is_success() => lesen(r, max).await,
+        Ok(r) => { eprintln!("images: Bildspeicher HTTP {}", r.status().as_u16()); Err("Bild nicht abrufbar") }
+        Err(e) => { eprintln!("images: Bildspeicher nicht erreichbar: {}", e.without_url()); Err("Bild nicht abrufbar") }
+    }
+}
+
 /// Aufbau einer JSON-Antwort ohne Inhalte (fuer das Log): Feldnamen, Typen, Werte nur von "type"/"tool"/"name"
 fn aufbau(v: &Value, tiefe: u8) -> String {
     match v {
@@ -177,15 +230,17 @@ pub async fn images(st: St, client: String, body: Value) -> Response {
             "store": store, "stream": false, "instructions": get(&st.cfg, &["images", "instructions"]),
             "completion_args": {"temperature": 0.3}});
         let j = match post_json(&st, "/v1/conversations", &anfrage, t, 2_000_000).await { Ok(j) => j, Err(r) => return r };
-        let (mut text, ids) = bild_ausgabe(&j);
-        if ids.is_empty() { eprintln!("images: keine Datei in der Antwort, Aufbau: {}", aufbau(&j, 6)); }
+        let (text, ids) = bild_ausgabe(&j);
+        let mut text = ohne_links(&text);
+        let urls = bild_urls(&j);
+        if ids.is_empty() && urls.is_empty() { eprintln!("images: keine Datei in der Antwort, Aufbau: {}", aufbau(&j, 6)); }
         let u = |k: &str| j.get("usage").and_then(|u| u.get(k)).and_then(|v| v.as_i64()).unwrap_or(0).max(0);
         // Auch ohne abrufbare Datei berechnet Mistral das erzeugte Bild
         let erzeugt = j.get("usage").and_then(|u| u.get("connectors")).and_then(|c| c.get("image_generation"))
-            .and_then(|v| v.as_u64()).unwrap_or(0).max(ids.len() as u64);
+            .and_then(|v| v.as_u64()).unwrap_or(0).max(ids.len().max(urls.len()) as u64);
         let (pt, ct) = (u("prompt_tokens"), u("completion_tokens"));
         let kosten = (pt as f64 * pin + ct as f64 * pout) / 1e6 + bildpreis * erzeugt as f64;
-        st.ledger.record(&client, &model, "images", pt, ct, 0, kosten, if ids.is_empty() { "no_image" } else { "ok" });
+        st.ledger.record(&client, &model, "images", pt, ct, 0, kosten, if ids.is_empty() && urls.is_empty() { "no_image" } else { "ok" });
         budget_alerts(&st);
         let max = get_u(&st.cfg, &["images", "max_bytes"], 10_000_000) as usize;
         let mut bild: Result<Vec<u8>, &'static str> = Err("Upstream lieferte kein Bild");
@@ -196,6 +251,12 @@ pub async fn images(st: St, client: String, body: Value) -> Response {
                     Ok(r) if r.status().is_success() => lesen(r, max).await,
                     _ => Err("Bild nicht abrufbar"),
                 };
+            }
+        }
+        // Ohne file_id liefert Mistral eine signierte URL; dort gibt es nichts zu loeschen, sie laeuft ab
+        if ids.is_empty() {
+            if let Some(u) = urls.into_iter().next() {
+                if !killswitch(&st) { bild = bild_holen(u, t, max).await; }
             }
         }
         for id in ids.iter().take(8) {
@@ -301,6 +362,31 @@ mod media_tests {
         assert!(data_url(&format!("data:application/pdf;base64,{}", B64.encode(b"%PDF-1.7 x"))).is_some());
         assert!(data_url(&format!("data:image/png;base64,{}", B64.encode(b"%PDF-1.7 x"))).is_none());
         assert!(data_url(&format!("data:text/html;base64,{}", B64.encode(b"<html>"))).is_none());
+    }
+    #[test]
+    fn unterschrift_ohne_links() {
+        assert_eq!(ohne_links("Ein Turm. ![Image](https://x.y/a?sig=1)"), "Ein Turm.");
+        assert_eq!(ohne_links("Ein Turm."), "Ein Turm.");
+        assert_eq!(ohne_links("https://x.y/a"), "");
+    }
+    #[test]
+    fn bild_url_streng() {
+        let h = "https://mistralaiblackforestprod.blob.core.windows.net";
+        assert!(bild_url_ok(&format!("{h}/a/b.png?sig=x%2By&se=1")).is_some());
+        for s in ["http://mistralaiblackforestprod.blob.core.windows.net/a", "https://evil.blob.core.windows.net/a",
+                  "https://mistralaiblackforestprod.blob.core.windows.net.evil.de/a", "https://127.0.0.1/a",
+                  "https://mistralaiblackforestprod.blob.core.windows.net:8443/a",
+                  "https://mistralaiblackforestprod.blob.core.windows.net@evil.de/a",
+                  "https://x:y@mistralaiblackforestprod.blob.core.windows.net/a"] { assert!(bild_url_ok(s).is_none(), "{s}"); }
+        let als_json = json!({"url": format!("{h}/a.png?x=1&sig=2")}).to_string().replace('&', "\\u0026");
+        for res in [json!(als_json), json!(format!("Bild: {h}/a.png?x=1&sig=2\n")), json!([{"url": format!("{h}/a.png?x=1&sig=2")}])] {
+            let j = json!({"outputs": [{"type": "tool.execution", "info": {"result": res}}]});
+            let u = bild_urls(&j);
+            assert_eq!(u.len(), 1);
+            assert_eq!(u[0].query(), Some("x=1&sig=2"));
+        }
+        // URL im Modelltext zaehlt nicht
+        assert!(bild_urls(&json!({"outputs": [{"type": "message.output", "content": format!("{h}/a.png")}]})).is_empty());
     }
     #[test]
     fn datei_kennung_streng() {
