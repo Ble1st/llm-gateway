@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub const VERSION: &str = "2.8.2";
+pub const VERSION: &str = "2.9.0";
 
 pub struct AppState {
     pub cfg: Value,

@@ -58,6 +58,7 @@ macro_rules! media_route {
 }
 media_route!(images_route, media::images);
 media_route!(ocr_route, media::ocr);
+media_route!(transcribe_route, media::transcribe);
 media_route!(embeddings_route, media::embeddings);
 
 async fn chat_route(axum::extract::State(c): axum::extract::State<Ctx>,
@@ -157,6 +158,7 @@ async fn main() {
         .route("/v1/privatius/images", post(images_route))
         .route("/v1/embeddings", post(embeddings_route))
         // 20 MB Datei = rund 27 MB Base64
+        .route("/v1/audio/transcriptions", post(transcribe_route).layer(axum::extract::DefaultBodyLimit::max(28_000_000)))
         .route("/v1/ocr", post(ocr_route).layer(axum::extract::DefaultBodyLimit::max(28_000_000)))
         .fallback(not_found)
         .with_state(Ctx { st });

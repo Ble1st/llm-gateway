@@ -1,4 +1,5 @@
 //! v2.8.0 (2026-12-02): Bilder, OCR und Embeddings ueber den llmproxy (Port aus der Python-Fassung).
+//! v2.9.0 (2026-12-04): Spracherkennung (/v1/audio/transcriptions, Voxtral), Freigabe "audio".
 //! Freigabe je Client ueber "endpoints" (deny by default), Koeder/Notaus/Rate/Budget wie beim Chat.
 use crate::config::{get, get_f, get_u};
 use crate::guard;
@@ -287,6 +288,77 @@ pub async fn images(st: St, client: String, body: Value) -> Response {
     }).await.unwrap_or_else(|_| err(500, "interner Fehler", "internal"))
 }
 
+/// Audio-Format an den ersten Bytes erkennen (mp3, ogg, wav, flac, m4a/mp4, webm)
+pub fn audioformat(raw: &[u8]) -> Option<(&'static str, &'static str)> {
+    if raw.starts_with(b"ID3") || (raw.len() > 2 && raw[0] == 0xff && raw[1] & 0xe0 == 0xe0) { Some(("mp3", "audio/mpeg")) }
+    else if raw.starts_with(b"OggS") { Some(("ogg", "audio/ogg")) }
+    else if raw.len() > 12 && &raw[..4] == b"RIFF" && &raw[8..12] == b"WAVE" { Some(("wav", "audio/wav")) }
+    else if raw.starts_with(b"fLaC") { Some(("flac", "audio/flac")) }
+    else if raw.len() > 8 && &raw[4..8] == b"ftyp" { Some(("m4a", "audio/mp4")) }
+    else if raw.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { Some(("webm", "audio/webm")) }
+    else { None }
+}
+
+/// multipart/form-data von Hand (ohne zusaetzliche Abhaengigkeit): Textfelder + eine Datei
+pub fn multipart(grenze: &str, felder: &[(&str, &str)], datei: (&str, &str, &[u8])) -> Vec<u8> {
+    let mut b = Vec::new();
+    for (k, v) in felder {
+        b.extend_from_slice(format!("--{grenze}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+    }
+    let (name, mime, raw) = datei;
+    b.extend_from_slice(format!("--{grenze}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+        Content-Type: {mime}\r\n\r\n").as_bytes());
+    b.extend_from_slice(raw);
+    b.extend_from_slice(format!("\r\n--{grenze}--\r\n").as_bytes());
+    b
+}
+
+/// Spracherkennung: {"model", "audio_b64", "language"?} -> {"text", "sekunden", "kosten_eur"}.
+/// Nur eingebettete Audiodaten, keine URLs. Preis: models.<model>.eur_per_minute.
+pub async fn transcribe(st: St, client: String, body: Value) -> Response {
+    if let Some(r) = vorpruefung(&st, &client, "") { return r; }
+    if !endpoint_ok(&st, &client, "audio") { return block_kind(&st, "endpoint", "Endpunkt audio nicht freigegeben", 403); }
+    let model = body.get("model").and_then(|m| m.as_str()).unwrap_or("").to_string();
+    let Some(rate) = preis(&st, &model, "eur_per_minute").filter(|_| modell_frei(&st, &client, &model))
+        else { return err(400, "Audio-Modell nicht freigegeben", "model_not_allowed") };
+    let Ok(raw) = B64.decode(body.get("audio_b64").and_then(|a| a.as_str()).unwrap_or("")) else {
+        return err(400, "audio_b64 ungültig", "invalid_request");
+    };
+    if raw.is_empty() || raw.len() > get_u(&st.cfg, &["limits", "max_audio_bytes"], 20_000_000) as usize {
+        return err(400, "Audio fehlt oder ist zu groß", "invalid_request");
+    }
+    let Some((ext, mime)) = audioformat(&raw) else { return err(400, "Audioformat nicht erkannt", "invalid_request") };
+    let sprache = body.get("language").and_then(|l| l.as_str()).filter(|l| l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase())).map(String::from);
+    let max_min = get_u(&st.cfg, &["limits", "max_audio_minutes"], 15) as f64;
+    tokio::spawn(async move {
+        let _res = match reservieren(&st, &client, rate * max_min) { Ok(r) => r, Err(r) => return r };
+        let grenze = format!("privatius{:032x}", rand::random::<u128>());
+        let mut felder = vec![("model", model.as_str())];
+        if let Some(s) = sprache.as_deref() { felder.push(("language", s)); }
+        let daten = multipart(&grenze, &felder, (&format!("audio.{ext}"), mime, &raw));
+        let _permit = st.upstream_busy.acquire().await;
+        let r = match st.client_http.post(url(&st, "/v1/audio/transcriptions")).timeout(Duration::from_secs(300))
+            .bearer_auth(&st.upstream_key).header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={grenze}"))
+            .body(daten).send().await {
+            Ok(r) => r,
+            Err(_) => return err(502, "upstream nicht erreichbar", "upstream"),
+        };
+        let status = r.status().as_u16();
+        let antwort = lesen(r, 2_000_000).await.unwrap_or_default();
+        if !(200..300).contains(&status) {
+            eprintln!("upstream error {status} (/v1/audio/transcriptions): {}", String::from_utf8_lossy(&antwort).chars().take(500).collect::<String>());
+            return err(502, &format!("Upstream-Fehler (HTTP {status})"), "upstream");
+        }
+        let Ok(j) = serde_json::from_slice::<Value>(&antwort) else { return err(502, "ungültige Upstream-Antwort", "upstream") };
+        let sek = j.get("usage").and_then(|u| u.get("prompt_audio_seconds")).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+        let kosten = (sek / 60.0).max(1.0 / 60.0) * rate;
+        st.ledger.record(&client, &model, "audio", sek.round() as i64, 0, 0, kosten, "ok");
+        budget_alerts(&st);
+        let text = j.get("text").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+        ok_json(&json!({"text": text, "sekunden": sek, "kosten_eur": (kosten * 1e6).round() / 1e6}))
+    }).await.unwrap_or_else(|_| err(500, "interner Fehler", "internal"))
+}
+
 /// data:-URL pruefen -> (mime, Bytes). Fremde URLs sind verboten (Mistral wuerde sie selbst abrufen).
 pub fn data_url(u: &str) -> Option<(String, Vec<u8>)> {
     let (mime, b64) = u.strip_prefix("data:")?.split_once(";base64,")?;
@@ -362,6 +434,16 @@ mod media_tests {
         assert!(data_url(&format!("data:application/pdf;base64,{}", B64.encode(b"%PDF-1.7 x"))).is_some());
         assert!(data_url(&format!("data:image/png;base64,{}", B64.encode(b"%PDF-1.7 x"))).is_none());
         assert!(data_url(&format!("data:text/html;base64,{}", B64.encode(b"<html>"))).is_none());
+    }
+    #[test]
+    fn audio_erkennen_und_multipart() {
+        assert_eq!(audioformat(b"OggS\0\x02xxxx").map(|a| a.0), Some("ogg"));
+        assert_eq!(audioformat(b"ID3\x04\0\0").map(|a| a.0), Some("mp3"));
+        assert_eq!(audioformat(b"\0\0\0\x20ftypM4A ").map(|a| a.0), Some("m4a"));
+        assert!(audioformat(b"<html>").is_none());
+        let m = String::from_utf8(multipart("G", &[("model", "v"), ("language", "de")], ("a.mp3", "audio/mpeg", b"XY"))).unwrap();
+        assert!(m.starts_with("--G\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nv\r\n"));
+        assert!(m.contains("name=\"file\"; filename=\"a.mp3\"\r\nContent-Type: audio/mpeg\r\n\r\nXY\r\n--G--\r\n"));
     }
     #[test]
     fn unterschrift_ohne_links() {
