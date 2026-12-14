@@ -1,0 +1,21 @@
+[Unit]
+Description=privatius piper-tts (lokale Sprachausgabe, ohne Netz)
+
+[Container]
+ContainerName=piper-tts
+Image=localhost/piper-tts:1
+Network=none
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+PidsLimit=64
+PodmanArgs=--memory=900m
+Volume=/srv/hermes-stack/run/tts:/run/tts
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

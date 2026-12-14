@@ -1,6 +1,6 @@
 # llm-gateway
 
-Der LLM-Gateway (llmproxy **v2.8.2**) der privatius-hermes-Installation auf `privatius-aicore`.
+Der LLM-Gateway (llmproxy **v2.9.0**) der privatius-hermes-Installation auf `privatius-aicore`.
 Einziger Weg vom Agenten zum Modell (Mistral EU): Policy, Budget, DLP, Köder-Erkennung.
 Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy darf.
 
@@ -17,6 +17,22 @@ Dazu der STT/TTS/OCR-Dienst `voxtral-stt`, der seinerseits nur über llmproxy da
 Keine Secrets: alle Zugangsdaten kommen zur Laufzeit aus `systemd-creds`
 (`/etc/privatius/creds/mistral-api-key.cred`, `dlp-secrets.cred`).
 Hintergrund und Hardening-Details: `privatius-hermes/docs/03-dienste.md`, `docs/04-credentials.md`.
+
+
+## Stand auf privatius-aicore (2026-12-14): `container-stack/`
+
+Die Dateien, mit denen der llmproxy auf dem Server tatsächlich läuft, liegen unter **`container-stack/`**
+(Zielpfade wie auf dem Server, Liste mit Kurzbeschreibung in `container-stack/INHALT.md`):
+
+- `home/hermes/.config/containers/systemd/llmproxy.container` und `hermes-gateway.pod` — Quadlets (Pod mit Hermes,
+  signal-cli, Broker, Mail-Gateway, Radicale, Piper; Pod-Firewall in hermes-gateways: `etc/privatius/pod.nft`)
+- `srv/hermes-stack/llmproxy.json` — Konfiguration (Token nur als SHA-256, Platzhalter statt privater Werte)
+- `images/piper-tts/` + `piper-tts.container` — lokale Sprachausgabe (Piper, Socket statt Port) für Antworten
+  als Sprachnachricht und für Telefonansagen
+
+Übrige Teile der Installation: [hermes-gateways](https://github.com/Ble1st/hermes-gateways) (Gateways, Guard,
+Plugins), [notification-gateway](https://github.com/Ble1st/notification-gateway) (Signal/Mail),
+[privatius-tui](https://github.com/Ble1st/privatius-tui) (Host-Skripte, Menü, Überwachung, Backup, Updates).
 
 ## v2.8.0 — OCR, Embeddings, Bilder (2026-12-02)
 

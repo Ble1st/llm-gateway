@@ -1,0 +1,11 @@
+# privatius piper-tts: lokale Sprachausgabe (Stimme Thorsten), laeuft mit Network=none
+FROM docker.io/library/python:3.12-slim
+ARG VOICE=de_DE-thorsten-high
+RUN pip install --no-cache-dir "piper-tts>=1.2,<2" \
+ && mkdir -p /opt/piper \
+ && python3 -c "import urllib.request as u; b='https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/'; [u.urlretrieve(b+'$VOICE'+e, '/opt/piper/$VOICE'+e) for e in ('.onnx', '.onnx.json')]" \
+ && useradd -u 1000 -M -s /usr/sbin/nologin piper
+COPY tts_server.py /opt/piper/tts_server.py
+USER 1000:1000
+ENV PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python3", "-I", "/opt/piper/tts_server.py"]

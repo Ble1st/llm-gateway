@@ -1,0 +1,16 @@
+# Pod fuer den hermes-Stack: gemeinsames Netz (Loopback 8085/8086/8090/8000 intern)
+[Unit]
+Description=Hermes-Gateway-Pod (privatius-aicore)
+
+[Install]
+WantedBy=default.target
+
+[Pod]
+PublishPort=127.0.0.1:8090:8090
+# 2026-12-07: Hermes-API nur Loopback, fuer die sprachbruecke (Benutzer voicebr, Egress nur 8642/8090)
+PublishPort=127.0.0.1:8642:8642
+# 2026-12-04: Radicale, nur Loopback; nach aussen nur ueber privatius-dav.socket (NetBird-IP)
+PublishPort=127.0.0.1:5232:5232
+
+[Service]
+ExecStartPost=/usr/local/bin/privatius-pod-net

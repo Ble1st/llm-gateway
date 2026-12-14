@@ -1,0 +1,103 @@
+{
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8090
+  },
+  "upstream": {
+    "base_url": "https://api.mistral.ai",
+    "allowed_hosts": [
+      "api.mistral.ai"
+    ],
+    "timeout": 120
+  },
+  "db_path": "/var/lib/llmproxy/usage.db",
+  "audit_path": "/var/lib/llmproxy/audit.jsonl",
+  "notify_socket": "/run/sockets/notify.sock",
+  "killswitch_path": "/etc/privatius/killswitch/llmproxy.disabled",
+  "cache": {
+    "enabled": false
+  },
+  "timezone": "Europe/Berlin",
+  "models": {
+    "deepseek-v4-1-flash-1017": {
+      "input_eur_per_1m": 0.3,
+      "output_eur_per_1m": 1.2
+    },
+    "mistral-small-latest": {
+      "input_eur_per_1m": 0.2,
+      "output_eur_per_1m": 0.6
+    },
+    "mistral-large-latest": {
+      "input_eur_per_1m": 2.0,
+      "output_eur_per_1m": 6.0
+    },
+    "mistral-medium-latest": {
+      "input_eur_per_1m": 1.5,
+      "output_eur_per_1m": 7.5
+    },
+    "mistral-ocr-latest": {
+      "eur_per_page": 0.004
+    },
+    "mistral-embed": {
+      "input_eur_per_1m": 0.1,
+      "output_eur_per_1m": 0.0
+    },
+    "voxtral-mini-transcribe-3": {
+      "eur_per_minute": 0.003
+    },
+    "voxtral-small-transcribe-3-0": {
+      "eur_per_minute": 0.004
+    }
+  },
+  "aliases": {},
+  "fallback_models": {},
+  "clients": {
+    "hermes": {
+      "token_sha256": "<sha256 des Client-Tokens>",
+      "models": [
+        "deepseek-v4-1-flash-1017",
+        "mistral-small-latest",
+        "mistral-large-latest",
+        "mistral-ocr-latest",
+        "mistral-embed",
+        "voxtral-mini-transcribe-3",
+        "voxtral-small-transcribe-3-0"
+      ],
+      "priority": 1,
+      "moderation": "off",
+      "endpoints": [
+        "chat",
+        "images",
+        "ocr",
+        "embeddings",
+        "audio"
+      ]
+    }
+  },
+  "limits": {
+    "budget_eur_per_day": 5.0,
+    "budget_eur_per_month": 50.0,
+    "budget_reserve_at": 0.9,
+    "max_audio_minutes": 15
+  },
+  "guardrails": {
+    "soft_block": true,
+    "session_guard": {
+      "window_s": 300,
+      "max_signals": 3,
+      "action": "block"
+    },
+    "moderation": {
+      "mode": "block",
+      "endpoint": "text",
+      "model": "mistral-moderation-latest"
+    }
+  },
+  "images": {
+    "model": "mistral-medium-latest",
+    "per_hour": 5,
+    "per_day": 15,
+    "price_eur": 0.1,
+    "store": false
+  }
+}
