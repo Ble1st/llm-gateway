@@ -18,8 +18,10 @@ impl Ledger {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
-        db.pragma_update(None, "busy_timeout", 5000).map_err(|e| e.to_string())?;
+        db.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| e.to_string())?;
+        db.pragma_update(None, "busy_timeout", 5000)
+            .map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS usage_v2(
             ts TEXT, day TEXT, month TEXT, client TEXT, model TEXT, endpoint TEXT,
             prompt_tokens INT, completion_tokens INT, cached_tokens INT, cost_eur REAL, outcome TEXT);
@@ -28,14 +30,20 @@ impl Ledger {
     }
 
     fn now_parts() -> (String, String, String) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let secs = now.as_secs();
         let days = secs / 86400;
         let date = {
             let civil = civil_from_days(days as i64);
             format!("{:04}-{:02}-{:02}", civil.0, civil.1, civil.2)
         };
-        (now.as_secs().to_string(), date.clone(), date[..7].to_string())
+        (
+            now.as_secs().to_string(),
+            date.clone(),
+            date[..7].to_string(),
+        )
     }
 
     pub fn spent(&self, client: Option<&str>) -> (f64, f64) {
@@ -43,26 +51,50 @@ impl Ledger {
         let db = self.db.lock().unwrap();
         let (d, m) = (day.clone(), month.clone());
         let q = |w: &str, per: &str, cli: Option<&str>| -> f64 {
-            let mut stmt = db.prepare(&format!(
-                "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE {per}=?{}", w)).unwrap();
-            let mut rows = stmt.query(rusqlite::params_from_iter(
-                [Some(per == "day"), None].iter().filter_map(|x| x.clone()).map(|_: bool| String::new()).chain(std::iter::empty::<String>())
-            )).unwrap();
+            let mut stmt = db
+                .prepare(&format!(
+                    "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE {per}=?{}",
+                    w
+                ))
+                .unwrap();
+            let mut rows = stmt
+                .query(rusqlite::params_from_iter(
+                    [Some(per == "day"), None]
+                        .iter()
+                        .filter_map(|x| x.clone())
+                        .map(|_: bool| String::new())
+                        .chain(std::iter::empty::<String>()),
+                ))
+                .unwrap();
             0.0
         };
         let _ = q;
-        let day_sum: f64 = db.query_row(
-            "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE day=?", [&d], |r| r.get(0)).unwrap_or(0.0);
-        let month_sum: f64 = db.query_row(
-            "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE month=?", [&m], |r| r.get(0)).unwrap_or(0.0);
+        let day_sum: f64 = db
+            .query_row(
+                "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE day=?",
+                [&d],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        let month_sum: f64 = db
+            .query_row(
+                "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE month=?",
+                [&m],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
         (day_sum, month_sum)
     }
 
     pub fn spent_client(&self, client: &str) -> f64 {
         let (_, day, _) = Self::now_parts();
         let db = self.db.lock().unwrap();
-        db.query_row("SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE day=? AND client=?",
-                     rusqlite::params![day, client], |r| r.get(0)).unwrap_or(0.0)
+        db.query_row(
+            "SELECT COALESCE(SUM(cost_eur),0) FROM usage_v2 WHERE day=? AND client=?",
+            rusqlite::params![day, client],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0)
     }
 
     /// Erfolgreiche Aufrufe eines Endpunkts in den letzten `secs` Sekunden
@@ -74,13 +106,25 @@ impl Ledger {
                      rusqlite::params![client, endpoint, ab], |r| r.get(0)).unwrap_or(i64::MAX)
     }
 
-    pub fn record(&self, client: &str, model: &str, endpoint: &str,
-                  pt: i64, ct: i64, cached: i64, cost: f64, outcome: &str) {
+    pub fn record(
+        &self,
+        client: &str,
+        model: &str,
+        endpoint: &str,
+        pt: i64,
+        ct: i64,
+        cached: i64,
+        cost: f64,
+        outcome: &str,
+    ) {
         let (ts, day, month) = Self::now_parts();
         let db = self.db.lock().unwrap();
-        let _ = db.execute("INSERT INTO usage_v2 VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                           rusqlite::params![ts, day, month, client, model, endpoint,
-                                             pt, ct, cached, cost, outcome]);
+        let _ = db.execute(
+            "INSERT INTO usage_v2 VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            rusqlite::params![
+                ts, day, month, client, model, endpoint, pt, ct, cached, cost, outcome
+            ],
+        );
     }
 }
 
@@ -105,7 +149,11 @@ pub struct Notifier {
 
 impl Notifier {
     pub fn new(path: String, window_s: u64) -> Self {
-        Notifier { path, window_s, last: Mutex::new(HashMap::new()) }
+        Notifier {
+            path,
+            window_s,
+            last: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn send(&self, text: &str, key: &str, level: &str) {
@@ -143,7 +191,12 @@ impl Koeder {
             let p = Path::new(d).join("privatius-koeder");
             if let Ok(raw) = std::fs::read_to_string(&p) {
                 if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    for t in v.get("tokens").and_then(|x| x.as_array()).into_iter().flatten() {
+                    for t in v
+                        .get("tokens")
+                        .and_then(|x| x.as_array())
+                        .into_iter()
+                        .flatten()
+                    {
                         if let Some(s) = t.as_str() {
                             if s.len() >= 16 {
                                 sharp.extend(Self::variants(s));
@@ -158,7 +211,11 @@ impl Koeder {
                 }
             }
         }
-        Koeder { variants: sharp, test_variants: test, locked: AtomicBool::new(false) }
+        Koeder {
+            variants: sharp,
+            test_variants: test,
+            locked: AtomicBool::new(false),
+        }
     }
 
     fn variants(tok: &str) -> Vec<String> {
@@ -208,11 +265,20 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn new() -> Self {
-        Metrics { counters: Mutex::new(HashMap::new()), started: Instant::now(), requests: AtomicU64::new(0) }
+        Metrics {
+            counters: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+            requests: AtomicU64::new(0),
+        }
     }
 
     pub fn inc(&self, name: &str, n: u64) {
-        *self.counters.lock().unwrap().entry(name.to_string()).or_insert(0) += n;
+        *self
+            .counters
+            .lock()
+            .unwrap()
+            .entry(name.to_string())
+            .or_insert(0) += n;
     }
 
     pub fn render(&self) -> String {
@@ -243,9 +309,15 @@ pub fn ct_eq(a: &str, b: &str) -> bool {
 }
 
 pub fn now_ms() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
 }
 
 pub fn now_ts() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }

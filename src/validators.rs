@@ -16,7 +16,11 @@ pub fn luhn_ok(digits: &str) -> bool {
 }
 
 pub fn iban_ok(raw: &str) -> bool {
-    let s: String = raw.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_uppercase();
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_uppercase();
     if !(15..=34).contains(&s.len()) {
         return false;
     }
@@ -63,7 +67,10 @@ pub fn steuer_id_ok(raw: &str) -> bool {
 }
 
 pub fn ust_id_ok(raw: &str) -> bool {
-    let d: String = raw[2.min(raw.len())..].chars().filter(|c| !c.is_whitespace()).collect();
+    let d: String = raw[2.min(raw.len())..]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     d.len() == 9 && !d.starts_with('0') && mod11_10(&d)
 }
 
@@ -79,13 +86,20 @@ pub fn kvnr_ok(s: &str, context_before: &str, context_after: &str) -> bool {
     }
     let letter = (chars[0] as u32).saturating_sub(64);
     let mut digits = format!("{letter:02}");
-    digits.extend(chars[1..9].iter().map(|c| c.to_string()).collect::<String>().chars());
+    digits.extend(
+        chars[1..9]
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<String>()
+            .chars(),
+    );
     let mut tot = 0i64;
     for (i, ch) in digits.chars().enumerate() {
         let w = 1 + (i % 2) as i64;
         tot += quersumme(ch.to_digit(10).unwrap_or(0) as i64 * w);
     }
-    tot % 10 == chars[9].to_digit(10).unwrap_or(0) as i64 && ctx_hit(context_before, context_after, KVNR_CTX)
+    tot % 10 == chars[9].to_digit(10).unwrap_or(0) as i64
+        && ctx_hit(context_before, context_after, KVNR_CTX)
 }
 
 pub fn rvnr_ok(raw: &str) -> bool {
@@ -93,7 +107,8 @@ pub fn rvnr_ok(raw: &str) -> bool {
     if s.len() != 12 {
         return false;
     }
-    let dd = |r: std::ops::Range<usize>| -> u32 { s.get(r).and_then(|x| x.parse().ok()).unwrap_or(0) };
+    let dd =
+        |r: std::ops::Range<usize>| -> u32 { s.get(r).and_then(|x| x.parse().ok()).unwrap_or(0) };
     if &s[..2] == "00" || dd(4..6) > 12 || dd(2..4) > 71 {
         return false;
     }
@@ -127,12 +142,35 @@ pub fn icao_ok(s: &str, context_before: &str, context_after: &str) -> bool {
         && ctx_hit(context_before, context_after, AUSWEIS_CTX)
 }
 
-pub const KVNR_CTX: &[&str] = &["versicher", "krankenkasse", "kvnr", "kv-nr", "kv-nummer",
-                               "gesundheitskarte", "egk", "health insurance", "insurance no",
-                               "insurance number", "insurance id"];
-pub const AUSWEIS_CTX: &[&str] = &["ausweis", "reisepass", "pass-nummer", "passnummer", "pass-nr",
-                                   "passport", "id-card", "id card", "identity card", "document no",
-                                   "document number", "dokumentennummer", "idd<<", "p<d<<"];
+pub const KVNR_CTX: &[&str] = &[
+    "versicher",
+    "krankenkasse",
+    "kvnr",
+    "kv-nr",
+    "kv-nummer",
+    "gesundheitskarte",
+    "egk",
+    "health insurance",
+    "insurance no",
+    "insurance number",
+    "insurance id",
+];
+pub const AUSWEIS_CTX: &[&str] = &[
+    "ausweis",
+    "reisepass",
+    "pass-nummer",
+    "passnummer",
+    "pass-nr",
+    "passport",
+    "id-card",
+    "id card",
+    "identity card",
+    "document no",
+    "document number",
+    "dokumentennummer",
+    "idd<<",
+    "p<d<<",
+];
 
 fn ctx_hit(before: &str, after: &str, words: &[&str]) -> bool {
     let hay = format!("{} {}", before.to_lowercase(), after.to_lowercase());
@@ -157,7 +195,7 @@ mod tests {
 
     #[test]
     fn steuer() {
-        assert!(steuer_id_ok("26954371827"));   // mod11,10 gueltig, eine Ziffer doppelt
+        assert!(steuer_id_ok("26954371827")); // mod11,10 gueltig, eine Ziffer doppelt
         assert!(!steuer_id_ok("12345678901"));
     }
 
