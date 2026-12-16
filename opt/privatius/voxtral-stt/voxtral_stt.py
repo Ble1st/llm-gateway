@@ -438,11 +438,16 @@ class Svc:
         writer.close()
 
 
+def _read_token(path: str) -> str:
+    with open(path) as f:
+        return f.read().strip()
+
+
 async def main_async():
     load_overrides()
     cred = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", ""), "llmproxy-token")
-    with open(cred) as f:
-        svc = Svc(f.read().strip())
+    token = await asyncio.to_thread(_read_token, cred)
+    svc = Svc(token)
     sock = socket.socket(fileno=3)
     sock.setblocking(False)
     # 2026-11-24 (Sicherheitsreview): kleines Stream-Limit; vorher max_bytes*2 = 40 MB, und asyncio puffert
