@@ -32,8 +32,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLMPROXY = os.environ.get("LLMPROXY_CMD") or f"{sys.executable} -I -B {os.path.join(REPO, 'opt', 'privatius', 'llmproxy', 'llmproxy.py')}"
 
 # Test-Platzhalterwerte, keine echten Secrets: DLP-Schwaerzungswert bzw. Koeder-Kennung
-DLP_TESTWERT = "geheim-testwert-4711"
-KOEDER_TESTWERT = "koeder-test-token-abcdef123456"
+DLP_TESTWERT = "geheim-testwert-0815"
+KOEDER_TESTWERT = "koeder-test-token-654321fedcba"
 BASE64_INJ = None  # wird unten berechnet
 
 import base64, codecs
