@@ -76,7 +76,6 @@ import secrets as _secrets
 import signal
 import socket
 import sqlite3
-import ssl
 import sys
 import threading
 import time
@@ -1343,7 +1342,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def build_opener():
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        urllib.request.HTTPSHandler(),  # Default-Kontext: Zertifikats- und Hostnamen-Pruefung aktiv
         _NoRedirect())
 
 
