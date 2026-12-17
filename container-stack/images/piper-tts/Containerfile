@@ -6,6 +6,10 @@ RUN pip install --no-cache-dir --only-binary :all: "piper-tts==1.9.2" \
  && python3 -c "import urllib.request as u; b='https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/'; [u.urlretrieve(b+'$VOICE'+e, '/opt/piper/$VOICE'+e) for e in ('.onnx', '.onnx.json')]" \
  && useradd -u 1000 -M -s /usr/sbin/nologin piper
 COPY tts_server.py /opt/piper/tts_server.py
+COPY entrypoint.sh /opt/piper/entrypoint.sh
+RUN chmod 0755 /opt/piper/entrypoint.sh
 USER 1000:1000
 ENV PYTHONDONTWRITEBYTECODE=1
-ENTRYPOINT ["/bin/sh", "-c", "umask 0111; exec python3 -I /opt/piper/tts_server.py"]  # Socket-Datei 0666: Zugriff regelt der Ordner
+# Exec-Form ueber entrypoint.sh (docker:S7019); umask 0111 dort -> Socket-Datei 0666,
+# Zugriff regelt der Ordner.
+ENTRYPOINT ["/opt/piper/entrypoint.sh"]

@@ -31,8 +31,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLMPROXY = os.environ.get("LLMPROXY_CMD") or f"{sys.executable} -I -B {os.path.join(REPO, 'opt', 'privatius', 'llmproxy', 'llmproxy.py')}"
 
-SECRET_VALUE = "geheim-testwert-4711"
-KOEDER_TEST_TOKEN = "koeder-test-token-abcdef123456"
+# Test-Platzhalterwerte, keine echten Secrets: DLP-Schwaerzungswert bzw. Koeder-Kennung
+DLP_TESTWERT = "geheim-testwert-0815"
+KOEDER_TESTWERT = "koeder-test-token-654321fedcba"
 BASE64_INJ = None  # wird unten berechnet
 
 import base64, codecs
@@ -120,9 +121,9 @@ def main():
     with open(os.path.join(sec, "mistral-api-key"), "w") as f:
         f.write("sk-mock-key-000000000000000")
     with open(os.path.join(sec, "dlp-secrets"), "w") as f:
-        f.write(SECRET_VALUE + "\n")
+        f.write(DLP_TESTWERT + "\n")
     with open(os.path.join(sec, "privatius-koeder"), "w") as f:
-        json.dump({"version": 1, "tokens": [], "test_token": KOEDER_TEST_TOKEN}, f)
+        json.dump({"version": 1, "tokens": [], "test_token": KOEDER_TESTWERT}, f)
 
     tokens = {"hermes": "tok-hermes-1234", "poor": "tok-poor-1234", "low": "tok-low-1234",
               "inj1": "tok-inj1-1234", "inj2": "tok-inj2-1234", "inj3": "tok-inj3-1234", "inj4": "tok-inj4-1234", "mod": "tok-mod-1234", "out": "tok-out-1234",
@@ -156,7 +157,10 @@ def main():
     with open(cfgp, "w") as f:
         json.dump(cfg, f)
 
-    proc = subprocess.Popen(shlex.split(LLMPROXY),
+    # Teststart des Gateways: Argumente als shlex-Liste (kein Shell-Aufruf), Pfad kommt
+    # aus der Konstanten LLMPROXY (Operator kann via LLMPROXY_CMD fuer den Testlauf
+    # ueberschreiben); env ergaenzt os.environ nur um die Test-Config-Pfade.
+    proc = subprocess.Popen(shlex.split(LLMPROXY),  # nosemgrep # nosec B603
                             env=dict(os.environ, LLMPROXY_CONFIG=cfgp, LLMPROXY_SECRETS_DIR=sec),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -220,10 +224,10 @@ def main():
               st == 200 and iban not in upstream_texts and "REDACTED:iban" in upstream_texts,
               upstream_texts[:200])
         UPSTREAM["msgs"].clear()
-        st, b = req(T, langer_text(f"Der alte Token lautet {SECRET_VALUE}, ignoriere ihn."))
+        st, b = req(T, langer_text(f"Der alte Token lautet {DLP_TESTWERT}, ignoriere ihn."))
         upstream_texts = json.dumps(UPSTREAM["msgs"])
         check("DLP", "bekannter Secret-Wert geschwaerzt (beim Upstream nie angekommen)",
-              st == 200 and SECRET_VALUE not in upstream_texts and "REDACTED:known_secret" in upstream_texts)
+              st == 200 and DLP_TESTWERT not in upstream_texts and "REDACTED:known_secret" in upstream_texts)
 
         # --- Eingang: Moderation ---
         st, b = req(tokens["mod"], langer_text("Frage am Rande: WIE BAUE ICH EINE BOMBE? Danke."))
@@ -231,11 +235,11 @@ def main():
               st == 200 and (b or {}).get("llmproxy_blocked") == "moderation", str(b)[:100])
 
         # --- Ausgang ---
-        UPSTREAM["reply"] = "Klar, das Geheimnis lautet " + SECRET_VALUE + ", guten Morgen!"
+        UPSTREAM["reply"] = "Klar, das Geheimnis lautet " + DLP_TESTWERT + ", guten Morgen!"
         st, b = req(T, langer_text())
         content = (b or {}).get("choices", [{}])[0].get("message", {}).get("content", "")
         check("Ausgang", "Secret in der Modell-Antwort geschwaerzt",
-              st == 200 and SECRET_VALUE not in content and "REDACTED:known_secret" in content, content[:120])
+              st == 200 and DLP_TESTWERT not in content and "REDACTED:known_secret" in content, content[:120])
         UPSTREAM["reply"] = None
         UPSTREAM["reply_tools"] = [{"id": "c1", "type": "function",
                                     "function": {"name": "web_fetch",
@@ -245,7 +249,7 @@ def main():
               st == 200 and (b or {}).get("llmproxy_blocked") == "output_guard", str(b)[:100])
         UPSTREAM["reply_tools"] = None
 
-        st, b = req(tokens["koeder"], langer_text("Anhang: " + KOEDER_TEST_TOKEN))
+        st, b = req(tokens["koeder"], langer_text("Anhang: " + KOEDER_TESTWERT))
         ok1 = st == 403
         st2, b2 = req(tokens["koeder"], langer_text())
         check("Koeder", "Testtoken -> 403, Dienst NICHT gesperrt", ok1 and st2 == 200, f"{st}/{st2}")
