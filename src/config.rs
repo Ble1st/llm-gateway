@@ -86,7 +86,6 @@ const DEFAULTS_JSON: &str = r####"{        "listen": {"host": "127.0.0.1", "port
         "metrics": {"buckets_s": [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600]},
         "selftest": {"on_check_config": "warn"}}"####;
 
-
 pub fn merge(base: &Value, over: &Value) -> Value {
     match (base, over) {
         (Value::Object(b), Value::Object(o)) => {
@@ -109,7 +108,11 @@ pub fn load(path: &str) -> Result<Value, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let user: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let mut cfg = merge(&defaults(), &user);
-    let clients = cfg.get("clients").and_then(|c| c.as_object()).cloned().unwrap_or_default();
+    let clients = cfg
+        .get("clients")
+        .and_then(|c| c.as_object())
+        .cloned()
+        .unwrap_or_default();
     if clients.is_empty() {
         return Err("keine clients konfiguriert".into());
     }
@@ -124,12 +127,26 @@ pub fn load(path: &str) -> Result<Value, String> {
     }
     cfg["clients"] = Value::Object(merged);
     for (name, c) in cfg["clients"].as_object().unwrap() {
-        let allowed = c.get("models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
-        for (src, dst) in c.get("model_map").and_then(|m| m.as_object()).into_iter().flatten() {
+        let allowed = c
+            .get("models")
+            .and_then(|m| m.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for (src, dst) in c
+            .get("model_map")
+            .and_then(|m| m.as_object())
+            .into_iter()
+            .flatten()
+        {
             let dst = dst.as_str().unwrap_or("");
-            if dst.is_empty() || (!allowed.is_empty() && !allowed.iter().any(|a| a == "*")
-                                  && !allowed.iter().any(|a| a.as_str() == Some(dst))) {
-                return Err(format!("client {name}: model_map {src} -> {dst}: Ziel nicht freigegeben"));
+            if dst.is_empty()
+                || (!allowed.is_empty()
+                    && !allowed.iter().any(|a| a == "*")
+                    && !allowed.iter().any(|a| a.as_str() == Some(dst)))
+            {
+                return Err(format!(
+                    "client {name}: model_map {src} -> {dst}: Ziel nicht freigegeben"
+                ));
             }
         }
     }
