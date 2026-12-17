@@ -238,7 +238,7 @@ fn setup(up_port: u16) -> Env {
     // Temp-Verzeichnis des lokalen Test-Harness fuer Mock-Secret-Dateien: Werte sind
     // reine Platzhalter, Verzeichnisname ist PID-gebunden und wird in Env::drop entfernt
     // (kein Produktivcode, keine Fernangriffsflaeche).
-    let tmp = std::env::temp_dir().join(format!("layers-rs-{}", std::process::id()));  // nosemgrep
+    let tmp = std::env::temp_dir().join(format!("layers-rs-{}", std::process::id())); // nosemgrep
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("secrets")).unwrap();
     std::fs::write(
