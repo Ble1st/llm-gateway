@@ -13,5 +13,6 @@ Automatisch erzeugt von `tools/oeffentlich-abgleich.py` im privaten Repo.
 | `home/hermes/.config/containers/systemd/llmproxy.container` | llmproxy v2.6.0 (Rust) - Gateway zum LLM |
 | `home/hermes/.config/containers/systemd/piper-tts.container` | privatius piper-tts (lokale Sprachausgabe, ohne Netz) |
 | `images/piper-tts/Containerfile` | privatius piper-tts: lokale Sprachausgabe (Stimme Thorsten), laeuft mit Network=none |
+| `images/piper-tts/entrypoint.sh` | Entrypoint des piper-tts-Images: umask 0111 (Socket 0666), dann exec des tts_server.py |
 | `images/piper-tts/tts_server.py` | privatius piper-tts 1.0 (2026-12-04) — lokale Sprachausgabe für Hermes, ohne Netz. |
 | `srv/hermes-stack/llmproxy.json` | listen": { |
