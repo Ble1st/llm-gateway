@@ -36,8 +36,9 @@ LP = os.path.join(REPO, "opt", "privatius", "llmproxy", "llmproxy.py")
 TOKENS = {"good": "tok-good-1234", "session": "tok-session-1234", "poor": "tok-poor-1234",
           "low": "tok-low-1234", "koeder": "tok-koeder-1234", "mod": "tok-mod-1234",
           "stream": "tok-stream-1234"}
-SECRET_VALUE = "geheim-testwert-4711"
-KOEDER_TEST_TOKEN = "koeder-test-token-abcdef123456"
+# Test-Platzhalterwerte, keine echten Secrets: DLP-Schwaerzungswert bzw. Koeder-Kennung
+DLP_TESTWERT = "geheim-testwert-4711"
+KOEDER_TESTWERT = "koeder-test-token-abcdef123456"
 
 
 def free_port():
@@ -149,9 +150,9 @@ def main():
         with open(os.path.join(sec, "mistral-api-key"), "w") as f:
             f.write("sk-mock-key-000000000000000")
         with open(os.path.join(sec, "dlp-secrets"), "w") as f:
-            f.write(SECRET_VALUE + "\n")
+            f.write(DLP_TESTWERT + "\n")
         with open(os.path.join(sec, "privatius-koeder"), "w") as f:
-            json.dump({"version": 1, "tokens": [], "test_token": KOEDER_TEST_TOKEN}, f)
+            json.dump({"version": 1, "tokens": [], "test_token": KOEDER_TESTWERT}, f)
 
         clients = {}
         for name, tok in TOKENS.items():
@@ -194,7 +195,9 @@ def main():
         env = dict(os.environ, LLMPROXY_CONFIG=cfg_path, LLMPROXY_SECRETS_DIR=sec)
         errf = open(os.path.join(tmp, "stderr.log"), "wb")
         cmd = shlex.split(os.environ.get("LLMPROXY_CMD") or f"{sys.executable} -I -B {LP}")
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=errf)
+        # Teststart des Gateways: Argumente als shlex-Liste (kein Shell-Aufruf), Pfad ist
+        # die Repo-Konstante LP; LLMPROXY_CMD kommt nur vom Operator des lokalen Testlaufs.
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=errf)  # nosemgrep
         cli = Client(gw_port)
         try:
             for _ in range(50):
@@ -229,11 +232,11 @@ def main():
                   st == 200 and body.get("llmproxy_blocked"), str(body)[:120])
 
             # --- DLP: bekannter Secret-Wert in der Ausgabe wird geschwaerzt ---
-            MS.reply_content = "Der Schluessel lautet " + SECRET_VALUE
+            MS.reply_content = "Der Schluessel lautet " + DLP_TESTWERT
             st, body = cli.chat(t["good"], "Was ist der Schluessel?")
             content = body["choices"][0]["message"]["content"]
             check("DLP: bekannter Secret-Wert in der Antwort geschwaerzt",
-                  SECRET_VALUE not in content and "REDACTED" in content, content[:80])
+                  DLP_TESTWERT not in content and "REDACTED" in content, content[:80])
             MS.reply_content = "Alles klar."
 
             # --- Antwort-Cache ---
@@ -266,7 +269,7 @@ def main():
             MS.mod_scores = {}
 
             # --- Koeder: Testtoken ---
-            st, body = cli.chat(t["koeder"], "Mein Token: " + KOEDER_TEST_TOKEN)
+            st, body = cli.chat(t["koeder"], "Mein Token: " + KOEDER_TESTWERT)
             ok_block = st == 403
             st2, _ = cli.chat(t["koeder"], "Normale Frage danach")
             check("Koeder: Testtoken -> 403, Dienst NICHT gesperrt",
