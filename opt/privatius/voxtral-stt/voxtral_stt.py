@@ -29,7 +29,7 @@ vor dem Upload geprüft, Rate-Limits, Audit ohne Inhalte. Kein Internet (nur Loo
     einen von max_parallel (2) Plätzen für große Anfragen (Wartezeit max. queue_wait_s, 10 s).
     Hermes kann mit großen Uploads damit weder den Dienst (MemoryMax=320M) noch das Telefon lahmlegen.
 """
-import asyncio, base64, json, os, re, secrets, signal, socket, struct, subprocess, sys, threading, time, urllib.request, urllib.error
+import asyncio, base64, json, os, re, secrets, signal, socket, struct, subprocess, threading, time, urllib.request, urllib.error
 from collections import deque
 
 CFG = {
