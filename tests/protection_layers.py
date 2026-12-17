@@ -160,7 +160,7 @@ def main():
     # Teststart des Gateways: Argumente als shlex-Liste (kein Shell-Aufruf), Pfad kommt
     # aus der Konstanten LLMPROXY (Operator kann via LLMPROXY_CMD fuer den Testlauf
     # ueberschreiben); env ergaenzt os.environ nur um die Test-Config-Pfade.
-    proc = subprocess.Popen(shlex.split(LLMPROXY),  # nosemgrep
+    proc = subprocess.Popen(shlex.split(LLMPROXY),  # nosemgrep # nosec B603
                             env=dict(os.environ, LLMPROXY_CONFIG=cfgp, LLMPROXY_SECRETS_DIR=sec),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

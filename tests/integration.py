@@ -197,7 +197,7 @@ def main():
         cmd = shlex.split(os.environ.get("LLMPROXY_CMD") or f"{sys.executable} -I -B {LP}")
         # Teststart des Gateways: Argumente als shlex-Liste (kein Shell-Aufruf), Pfad ist
         # die Repo-Konstante LP; LLMPROXY_CMD kommt nur vom Operator des lokalen Testlaufs.
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=errf)  # nosemgrep
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=errf)  # nosemgrep # nosec B603
         cli = Client(gw_port)
         try:
             for _ in range(50):
