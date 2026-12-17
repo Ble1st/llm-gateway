@@ -61,8 +61,7 @@ def main() -> None:
     except FileNotFoundError:
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.bind(SOCK)
-    os.chmod(SOCK, 0o666)                     # Zugriff regelt der Ordner (nur Container von hermes)
+    s.bind(SOCK)  # Dateirechte 0666 entstehen durch umask 0111 im Containerfile; Zugriff regelt der Ordner (nur Container von hermes)
     s.listen(8)
     print(json.dumps({"event": "start", "socket": SOCK, "modell": os.path.basename(MODELL)}), flush=True)
     while True:
