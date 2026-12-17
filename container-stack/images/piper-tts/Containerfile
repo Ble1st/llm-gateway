@@ -8,4 +8,4 @@ RUN pip install --no-cache-dir --only-binary :all: "piper-tts==1.9.2" \
 COPY tts_server.py /opt/piper/tts_server.py
 USER 1000:1000
 ENV PYTHONDONTWRITEBYTECODE=1
-ENTRYPOINT ["python3", "-I", "/opt/piper/tts_server.py"]
+ENTRYPOINT ["/bin/sh", "-c", "umask 0111; exec python3 -I /opt/piper/tts_server.py"]  # Socket-Datei 0666: Zugriff regelt der Ordner

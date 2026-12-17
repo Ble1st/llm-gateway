@@ -61,11 +61,7 @@ def main() -> None:
     except FileNotFoundError:
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    alte_umask = os.umask(0o111)  # Socket-Datei 0666 (0777 & ~0111); Zugriff regelt der Ordner (nur Container von hermes)
-    try:
-        s.bind(SOCK)
-    finally:
-        os.umask(alte_umask)
+    s.bind(SOCK)  # Dateirechte 0666 entstehen durch umask 0111 im Containerfile; Zugriff regelt der Ordner (nur Container von hermes)
     s.listen(8)
     print(json.dumps({"event": "start", "socket": SOCK, "modell": os.path.basename(MODELL)}), flush=True)
     while True:
